@@ -1,0 +1,20 @@
+CREATE TABLE solicitud_cuenta (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    rut VARCHAR(12) NOT NULL,
+    razon_social VARCHAR(150) NOT NULL,
+    giro VARCHAR(150),
+    contacto_nombre VARCHAR(60) NOT NULL,
+    contacto_cargo VARCHAR(60),
+    telefono VARCHAR(20) NOT NULL,
+    correo VARCHAR(255) NOT NULL,
+    motivo VARCHAR(500) NOT NULL,
+    estado VARCHAR(20) NOT NULL,
+    motivo_rechazo VARCHAR(255),
+    id_cliente_creado BIGINT,
+    ip_origen VARCHAR(45) NOT NULL,
+    fecha_solicitud DATETIME(6) NOT NULL,
+    fecha_revision DATETIME(6),
+    PRIMARY KEY (id),
+    INDEX idx_solicitud_estado (estado),
+    INDEX idx_solicitud_ip_fecha (ip_origen, fecha_solicitud)
+);

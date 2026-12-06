@@ -2,8 +2,12 @@ package cl.induztek.autenticacion.controller;
 
 import cl.induztek.autenticacion.exception.AccesoDenegadoException;
 import cl.induztek.autenticacion.model.CambiarClaveDTO;
+import cl.induztek.autenticacion.model.ClienteCrearDTO;
+import cl.induztek.autenticacion.model.ContactoTecnicoDTO;
+import cl.induztek.autenticacion.model.TecnicoCrearDTO;
 import cl.induztek.autenticacion.model.Usuario;
 import cl.induztek.autenticacion.model.UsuarioActualizarDTO;
+import cl.induztek.autenticacion.model.UsuarioCreadoDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
 import cl.induztek.autenticacion.security.JwtFiltro;
 import cl.induztek.autenticacion.security.UsuarioToken;
@@ -15,9 +19,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -50,6 +56,51 @@ public class UsuarioController {
             throw new AccesoDenegadoException("Solo el supervisor puede listar usuarios");
         }
         return ResponseEntity.ok(usuarioService.listarPorRol(rol.trim().toUpperCase()));
+    }
+
+    @Operation(summary = "Crear técnico", description = "El supervisor crea un técnico con RUT, nombre, apellido, teléfono y correo. La contraseña temporal solo se devuelve si no se pudo enviar por correo.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Técnico creado"),
+            @ApiResponse(responseCode = "400", description = "Datos inválidos"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "Solo para supervisor"),
+            @ApiResponse(responseCode = "409", description = "El RUT o el correo ya están registrados")
+    })
+    @PostMapping("/tecnicos")
+    public ResponseEntity<UsuarioCreadoDTO> crearTecnico(
+            @Valid @RequestBody TecnicoCrearDTO dto,
+            @Parameter(hidden = true) @RequestAttribute(JwtFiltro.ATRIBUTO_USUARIO) UsuarioToken usuarioToken) {
+        if (!Usuario.ROL_SUPERVISOR.equals(usuarioToken.rol())) {
+            throw new AccesoDenegadoException("Solo el supervisor puede crear técnicos");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(usuarioService.crearTecnico(dto));
+    }
+
+    @Operation(summary = "Crear empresa cliente", description = "El supervisor crea una empresa cliente con RUT, razón social, teléfono y correo. La contraseña temporal solo se devuelve si no se pudo enviar por correo.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Empresa cliente creada"),
+            @ApiResponse(responseCode = "400", description = "Datos inválidos"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "Solo para supervisor"),
+            @ApiResponse(responseCode = "409", description = "El RUT o el correo ya están registrados")
+    })
+    @PostMapping("/clientes")
+    public ResponseEntity<UsuarioCreadoDTO> crearCliente(
+            @Valid @RequestBody ClienteCrearDTO dto,
+            @Parameter(hidden = true) @RequestAttribute(JwtFiltro.ATRIBUTO_USUARIO) UsuarioToken usuarioToken) {
+        exigirSupervisor(usuarioToken, "Solo el supervisor puede crear empresas");
+        return ResponseEntity.status(HttpStatus.CREATED).body(usuarioService.crearCliente(dto));
+    }
+
+    @Operation(summary = "Contacto de un técnico", description = "Devuelve nombre, correo y teléfono de un técnico activo para que la empresa asignada pueda contactarlo.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Contacto encontrado"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "404", description = "No existe un técnico activo con ese id")
+    })
+    @GetMapping("/tecnicos/{id}/contacto")
+    public ResponseEntity<ContactoTecnicoDTO> contactoTecnico(@PathVariable Long id) {
+        return ResponseEntity.ok(usuarioService.contactoTecnico(id));
     }
 
     @Operation(summary = "Obtener usuario", description = "Obtiene el perfil del usuario autenticado por su id")
@@ -99,6 +150,12 @@ public class UsuarioController {
         verificarPropietario(id, usuarioToken);
         usuarioService.cambiarClave(id, dto);
         return ResponseEntity.noContent().build();
+    }
+
+    private void exigirSupervisor(UsuarioToken usuarioToken, String mensaje) {
+        if (!Usuario.ROL_SUPERVISOR.equals(usuarioToken.rol())) {
+            throw new AccesoDenegadoException(mensaje);
+        }
     }
 
     private void verificarPropietario(Long id, UsuarioToken usuarioToken) {

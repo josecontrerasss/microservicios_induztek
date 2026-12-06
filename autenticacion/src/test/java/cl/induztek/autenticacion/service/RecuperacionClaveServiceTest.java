@@ -14,8 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.MailSendException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.LocalDateTime;
@@ -24,8 +23,12 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,14 +44,14 @@ class RecuperacionClaveServiceTest {
     private PasswordEncoder passwordEncoder;
 
     @Mock
-    private JavaMailSender mailSender;
+    private CorreoService correoService;
 
     private RecuperacionClaveService service;
 
     @BeforeEach
     void setUp() {
         service = new RecuperacionClaveService(usuarioRepository, codigoRepository, passwordEncoder,
-                mailSender, 15, "no-responder@induztek.cl");
+                correoService, 15);
     }
 
     @Test
@@ -67,14 +70,7 @@ class RecuperacionClaveServiceTest {
         assertThat(guardado.getUsado()).isFalse();
         assertThat(guardado.getExpiraEn()).isAfter(LocalDateTime.now());
 
-        ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(mailCaptor.capture());
-        SimpleMailMessage mail = mailCaptor.getValue();
-        assertThat(mail.getFrom()).isEqualTo("no-responder@induztek.cl");
-        assertThat(mail.getTo()).containsExactly("cliente@induztek.cl");
-        assertThat(mail.getSubject()).contains("Induztek");
-        assertThat(mail.getText()).contains(guardado.getCodigo());
-        assertThat(mail.getText()).contains("Juan");
+        verify(correoService).enviarCodigoRecuperacion(usuario, guardado.getCodigo(), 15L);
     }
 
     @Test
@@ -86,7 +82,7 @@ class RecuperacionClaveServiceTest {
         service.solicitarCodigo(dtoRecuperar("cliente@induztek.cl"));
 
         verify(codigoRepository, never()).save(any());
-        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+        verifyNoInteractions(correoService);
     }
 
     @Test
@@ -97,28 +93,27 @@ class RecuperacionClaveServiceTest {
         service.solicitarCodigo(dtoRecuperar("nadie@induztek.cl"));
 
         verify(codigoRepository, never()).save(any());
-        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+        verifyNoInteractions(correoService);
     }
 
     @Test
-    @DisplayName("Si el remitente está en blanco se usa no-responder@induztek.cl por defecto")
-    void remitenteEnBlancoUsaDefault() {
-        RecuperacionClaveService conDefault = new RecuperacionClaveService(usuarioRepository, codigoRepository,
-                passwordEncoder, mailSender, 15, "   ");
+    @DisplayName("Si el correo con el código no sale, la solicitud falla para que el usuario sepa que no le llegará")
+    void solicitarCodigoFallaSiNoSaleElCorreo() {
         Usuario usuario = usuario(1L, "cliente@induztek.cl", "Juan", true);
         when(usuarioRepository.findByCorreo("cliente@induztek.cl")).thenReturn(Optional.of(usuario));
+        doThrow(new MailSendException("El correo no está configurado"))
+                .when(correoService).enviarCodigoRecuperacion(any(Usuario.class), anyString(), anyLong());
 
-        conDefault.solicitarCodigo(dtoRecuperar("cliente@induztek.cl"));
-
-        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mailSender).send(captor.capture());
-        assertThat(captor.getValue().getFrom()).isEqualTo("no-responder@induztek.cl");
+        assertThatThrownBy(() -> service.solicitarCodigo(dtoRecuperar("cliente@induztek.cl")))
+                .isInstanceOf(MailSendException.class)
+                .hasMessage("El correo no está configurado");
     }
 
     @Test
     @DisplayName("Restablecer la contraseña con un código válido y vigente guarda el nuevo hash")
     void restablecerClaveExitoso() {
         Usuario usuario = usuario(1L, "cliente@induztek.cl", "Juan", true);
+        usuario.setDebeCambiarClave(true);
         CodigoRecuperacion codigo = codigo(1L, "123456", LocalDateTime.now().plusMinutes(10), false);
 
         when(usuarioRepository.findByCorreo("cliente@induztek.cl")).thenReturn(Optional.of(usuario));
@@ -131,6 +126,7 @@ class RecuperacionClaveServiceTest {
 
         assertThat(codigo.getUsado()).isTrue();
         assertThat(usuario.getContrasena()).isEqualTo("hash-nuevo");
+        assertThat(usuario.getDebeCambiarClave()).isFalse();
         verify(codigoRepository).save(codigo);
         verify(usuarioRepository).save(usuario);
     }

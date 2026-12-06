@@ -1,7 +1,6 @@
 package cl.induztek.autenticacion.controller;
 
 import cl.induztek.autenticacion.config.ManejadorExcepciones;
-import cl.induztek.autenticacion.exception.ConflictoException;
 import cl.induztek.autenticacion.exception.CredencialesInvalidasException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import cl.induztek.autenticacion.model.AuthRespuestaDTO;
@@ -9,7 +8,6 @@ import cl.induztek.autenticacion.model.LoginDTO;
 import cl.induztek.autenticacion.model.RecuperarClaveDTO;
 import cl.induztek.autenticacion.model.RestablecerClaveDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
-import cl.induztek.autenticacion.model.UsuarioRegistroDTO;
 import cl.induztek.autenticacion.service.RecuperacionClaveService;
 import cl.induztek.autenticacion.service.UsuarioService;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +21,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -50,93 +51,12 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("Registrar un cliente válido responde 201 con los datos del usuario creado")
-    void registrarClienteResponde201() throws Exception {
-        UsuarioMostrarDTO respuesta = new UsuarioMostrarDTO();
-        respuesta.setIdUsuario(1L);
-        respuesta.setRut("12.345.678-5");
-        respuesta.setNombre("Juan Pérez");
-        respuesta.setCorreo("juan@induztek.cl");
-        respuesta.setRol("CLIENTE");
-        respuesta.setIdRol(4);
-        respuesta.setActivo(true);
-
-        when(usuarioService.registrarCliente(any(UsuarioRegistroDTO.class))).thenReturn(respuesta);
-
-        mockMvc.perform(post("/auth/registro")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "rut": "12345678-5",
-                                  "nombre": "Juan Pérez",
-                                  "correo": "juan@induztek.cl",
-                                  "password": "Clave123!"
-                                }
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.idUsuario").value(1))
-                .andExpect(jsonPath("$.correo").value("juan@induztek.cl"))
-                .andExpect(jsonPath("$.rol").value("CLIENTE"));
-
-        verify(usuarioService).registrarCliente(any(UsuarioRegistroDTO.class));
-    }
-
-    @Test
-    @DisplayName("Registrar con un RUT ya usado responde conflicto 409")
-    void registrarClienteDuplicadoResponde409() throws Exception {
-        when(usuarioService.registrarCliente(any(UsuarioRegistroDTO.class)))
-                .thenThrow(new ConflictoException("El RUT o el correo ya están registrados"));
-
-        mockMvc.perform(post("/auth/registro")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "rut": "12345678-5",
-                                  "nombre": "Juan Pérez",
-                                  "correo": "juan@induztek.cl",
-                                  "password": "Clave123!"
-                                }
-                                """))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.estado").value(409));
-    }
-
-    @Test
-    @DisplayName("Registrar con un RUT inválido responde 400")
-    void registrarConRutInvalidoResponde400() throws Exception {
-        when(usuarioService.registrarCliente(any(UsuarioRegistroDTO.class)))
-                .thenThrow(new SolicitudInvalidaException("RUT inválido"));
-
-        mockMvc.perform(post("/auth/registro")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "rut": "12345678-9",
-                                  "nombre": "Juan Pérez",
-                                  "correo": "juan@induztek.cl",
-                                  "password": "Clave123!"
-                                }
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.mensaje").value("RUT inválido"));
-    }
-
-    @Test
-    @DisplayName("Registrar con un correo mal formado falla la validación y responde 400")
-    void registrarConCorreoInvalidoResponde400() throws Exception {
-        mockMvc.perform(post("/auth/registro")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "rut": "12345678-5",
-                                  "nombre": "Juan Pérez",
-                                  "correo": "no-es-correo",
-                                  "password": "Clave123!"
-                                }
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.mensaje").value("Datos de entrada inválidos"))
-                .andExpect(jsonPath("$.errores.correo").exists());
+    @DisplayName("La ruta de registro público ya no existe y responde 404")
+    void rutaDeRegistroResponde404() throws Exception {
+        MockMvcBuilders.standaloneSetup(new AuthController(usuarioService, recuperacionService))
+                .build()
+                .perform(post("/auth/registro"))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -148,7 +68,7 @@ class AuthControllerTest {
         usuario.setRol("TECNICO");
         usuario.setIdRol(1);
 
-        AuthRespuestaDTO respuesta = new AuthRespuestaDTO("jwt-token", "TECNICO", usuario);
+        AuthRespuestaDTO respuesta = new AuthRespuestaDTO("jwt-token", "TECNICO", usuario, false);
         when(usuarioService.iniciarSesion(any(LoginDTO.class))).thenReturn(respuesta);
 
         mockMvc.perform(post("/auth/login")
@@ -288,4 +208,16 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.mensaje").value("El cuerpo de la solicitud no es válido"));
     }
+
+    private static final String SOLICITUD_VALIDA = """
+            {
+              "rut": "76543210-3",
+              "razonSocial": "Eléctrica Norte SpA",
+              "contactoNombre": "Ana Rojas",
+              "telefono": "912345678",
+              "correo": "contacto@electricanorte.cl",
+              "motivo": "Necesitamos mantención de transformadores"
+            }
+            """;
+
 }

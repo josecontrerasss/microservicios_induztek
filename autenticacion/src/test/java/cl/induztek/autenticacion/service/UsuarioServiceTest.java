@@ -1,25 +1,31 @@
 package cl.induztek.autenticacion.service;
 
+import cl.induztek.autenticacion.model.ContactoTecnicoDTO;
 import cl.induztek.autenticacion.exception.ConflictoException;
+import cl.induztek.autenticacion.exception.CorreoNoEnviadoException;
 import cl.induztek.autenticacion.exception.CredencialesInvalidasException;
 import cl.induztek.autenticacion.exception.RecursoNoEncontradoException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import cl.induztek.autenticacion.model.AuthRespuestaDTO;
 import cl.induztek.autenticacion.model.CambiarClaveDTO;
+import cl.induztek.autenticacion.model.ClienteCrearDTO;
 import cl.induztek.autenticacion.model.LoginDTO;
+import cl.induztek.autenticacion.model.TecnicoCrearDTO;
 import cl.induztek.autenticacion.model.Usuario;
 import cl.induztek.autenticacion.model.UsuarioActualizarDTO;
+import cl.induztek.autenticacion.model.UsuarioCreadoDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
-import cl.induztek.autenticacion.model.UsuarioRegistroDTO;
 import cl.induztek.autenticacion.repository.UsuarioRepository;
 import cl.induztek.autenticacion.security.JwtService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mail.MailSendException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
@@ -28,9 +34,14 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,90 +56,11 @@ class UsuarioServiceTest {
     @Mock
     private JwtService jwtService;
 
+    @Mock
+    private CorreoService correoService;
+
     @InjectMocks
     private UsuarioService service;
-
-    @Test
-    @DisplayName("Registrar un cliente con RUT válido guarda el usuario activo con rol CLIENTE")
-    void registrarClienteExitoso() {
-        UsuarioRegistroDTO dto = new UsuarioRegistroDTO();
-        dto.setRut("12345678-5");
-        dto.setNombre("  Juan Pérez  ");
-        dto.setCorreo("  Juan@Induztek.CL  ");
-        dto.setPassword("Clave123!");
-
-        when(repository.existsByRut("12.345.678-5")).thenReturn(false);
-        when(repository.existsByCorreo("juan@induztek.cl")).thenReturn(false);
-        when(passwordEncoder.encode("Clave123!")).thenReturn("hash");
-        when(repository.save(any(Usuario.class))).thenAnswer(inv -> {
-            Usuario u = inv.getArgument(0);
-            u.setId(1L);
-            return u;
-        });
-
-        UsuarioMostrarDTO resultado = service.registrarCliente(dto);
-
-        assertThat(resultado.getIdUsuario()).isEqualTo(1L);
-        assertThat(resultado.getRut()).isEqualTo("12.345.678-5");
-        assertThat(resultado.getNombre()).isEqualTo("Juan Pérez");
-        assertThat(resultado.getCorreo()).isEqualTo("juan@induztek.cl");
-        assertThat(resultado.getRol()).isEqualTo(Usuario.ROL_CLIENTE);
-        assertThat(resultado.getIdRol()).isEqualTo(4);
-        assertThat(resultado.getActivo()).isTrue();
-
-        ArgumentCaptor<Usuario> captor = ArgumentCaptor.forClass(Usuario.class);
-        verify(repository).save(captor.capture());
-        assertThat(captor.getValue().getContrasena()).isEqualTo("hash");
-        assertThat(captor.getValue().getTelefono()).isNull();
-        assertThat(captor.getValue().getGiro()).isNull();
-    }
-
-    @Test
-    @DisplayName("Registrar con un RUT inválido responde solicitud inválida")
-    void registrarConRutInvalido() {
-        UsuarioRegistroDTO dto = new UsuarioRegistroDTO();
-        dto.setRut("12345678-9");
-        dto.setCorreo("juan@induztek.cl");
-        dto.setPassword("Clave123!");
-
-        assertThatThrownBy(() -> service.registrarCliente(dto))
-                .isInstanceOf(SolicitudInvalidaException.class)
-                .hasMessage("RUT inválido");
-        verify(repository, never()).save(any());
-    }
-
-    @Test
-    @DisplayName("Registrar con un RUT ya usado responde conflicto")
-    void registrarConRutDuplicado() {
-        UsuarioRegistroDTO dto = new UsuarioRegistroDTO();
-        dto.setRut("12345678-5");
-        dto.setNombre("Juan");
-        dto.setCorreo("juan@induztek.cl");
-        dto.setPassword("Clave123!");
-
-        when(repository.existsByRut("12.345.678-5")).thenReturn(true);
-
-        assertThatThrownBy(() -> service.registrarCliente(dto))
-                .isInstanceOf(ConflictoException.class)
-                .hasMessage("El RUT o el correo ya están registrados");
-    }
-
-    @Test
-    @DisplayName("Registrar con un correo ya usado responde conflicto")
-    void registrarConCorreoDuplicado() {
-        UsuarioRegistroDTO dto = new UsuarioRegistroDTO();
-        dto.setRut("12345678-5");
-        dto.setNombre("Juan");
-        dto.setCorreo("juan@induztek.cl");
-        dto.setPassword("Clave123!");
-
-        when(repository.existsByRut("12.345.678-5")).thenReturn(false);
-        when(repository.existsByCorreo("juan@induztek.cl")).thenReturn(true);
-
-        assertThatThrownBy(() -> service.registrarCliente(dto))
-                .isInstanceOf(ConflictoException.class)
-                .hasMessage("El RUT o el correo ya están registrados");
-    }
 
     @Test
     @DisplayName("Iniciar sesión con credenciales válidas devuelve un JWT con el rol del usuario")
@@ -148,6 +80,23 @@ class UsuarioServiceTest {
         assertThat(respuesta.getRol()).isEqualTo("TECNICO");
         assertThat(respuesta.getUsuario().getIdUsuario()).isEqualTo(3L);
         assertThat(respuesta.getUsuario().getIdRol()).isEqualTo(1);
+        assertThat(respuesta.isDebeCambiarClave()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Al iniciar sesión con la clave temporal, la respuesta avisa que debe crear su contraseña")
+    void iniciarSesionConClaveTemporal() {
+        LoginDTO dto = new LoginDTO();
+        dto.setCorreo("nuevo@induztek.cl");
+        dto.setPassword("Tec123456!");
+
+        Usuario usuario = usuario(4L, "nuevo@induztek.cl", Usuario.ROL_TECNICO, true, "hash");
+        usuario.setDebeCambiarClave(true);
+        when(repository.findByCorreo("nuevo@induztek.cl")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches("Tec123456!", "hash")).thenReturn(true);
+        when(jwtService.generarToken(4L, "nuevo@induztek.cl", Usuario.ROL_TECNICO)).thenReturn("jwt-token");
+
+        assertThat(service.iniciarSesion(dto).isDebeCambiarClave()).isTrue();
     }
 
     @Test
@@ -307,9 +256,10 @@ class UsuarioServiceTest {
     }
 
     @Test
-    @DisplayName("Cambiar la clave con la actual correcta y una nueva distinta guarda el nuevo hash")
+    @DisplayName("Cambiar la clave con la actual correcta y una nueva distinta guarda el nuevo hash y quita el aviso de clave temporal")
     void cambiarClaveExitoso() {
         Usuario usuario = usuario(20L, "tec@induztek.cl", Usuario.ROL_TECNICO, true, "hash-viejo");
+        usuario.setDebeCambiarClave(true);
         when(repository.findById(20L)).thenReturn(Optional.of(usuario));
         when(passwordEncoder.matches("Vieja123!", "hash-viejo")).thenReturn(true);
         when(passwordEncoder.encode("Nueva456!")).thenReturn("hash-nuevo");
@@ -324,6 +274,7 @@ class UsuarioServiceTest {
         ArgumentCaptor<Usuario> captor = ArgumentCaptor.forClass(Usuario.class);
         verify(repository).save(captor.capture());
         assertThat(captor.getValue().getContrasena()).isEqualTo("hash-nuevo");
+        assertThat(captor.getValue().getDebeCambiarClave()).isFalse();
     }
 
     @Test
@@ -381,5 +332,335 @@ class UsuarioServiceTest {
         usuario.setActivo(activo);
         usuario.setContrasena(contrasena);
         return usuario;
+    }
+
+    @Test
+    @DisplayName("Actualizar perfil con un teléfono corto responde solicitud inválida")
+    void actualizarPerfilConTelefonoInvalido() {
+        Usuario cliente = usuario(11L, "viejo@induztek.cl", Usuario.ROL_CLIENTE, true, "hash");
+        when(repository.findById(11L)).thenReturn(Optional.of(cliente));
+
+        UsuarioActualizarDTO dto = new UsuarioActualizarDTO();
+        dto.setNombre("Juan");
+        dto.setCorreo("viejo@induztek.cl");
+        dto.setTelefono("1111111");
+
+        assertThatThrownBy(() -> service.actualizarPerfil(11L, dto))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("Teléfono inválido. Ejemplo: +56 9 1234 5678");
+        verify(repository, never()).save(any());
+    }
+
+    private TecnicoCrearDTO tecnicoValido() {
+        TecnicoCrearDTO dto = new TecnicoCrearDTO();
+        dto.setRut("15234567-4");
+        dto.setNombre(" pedro ");
+        dto.setApellido("SOTO");
+        dto.setTelefono("+56 9 8765 4321");
+        dto.setCorreo(" Pedro.Soto@Induztek.cl ");
+        return dto;
+    }
+
+    @Test
+    @DisplayName("Crear un técnico guarda la clave codificada, la envía por correo y le pide cambiarla al entrar")
+    void crearTecnicoExitoso() {
+        when(repository.existsByRut("15.234.567-4")).thenReturn(false);
+        when(repository.existsByCorreo("pedro.soto@induztek.cl")).thenReturn(false);
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+        when(repository.save(any(Usuario.class))).thenAnswer(inv -> {
+            Usuario u = inv.getArgument(0);
+            u.setId(20L);
+            return u;
+        });
+
+        UsuarioCreadoDTO resultado = service.crearTecnico(tecnicoValido());
+
+        assertThat(resultado.getUsuario().getIdUsuario()).isEqualTo(20L);
+        assertThat(resultado.getUsuario().getNombre()).isEqualTo("Pedro Soto");
+        assertThat(resultado.getUsuario().getRut()).isEqualTo("15.234.567-4");
+        assertThat(resultado.getUsuario().getCorreo()).isEqualTo("pedro.soto@induztek.cl");
+        assertThat(resultado.getUsuario().getRol()).isEqualTo(Usuario.ROL_TECNICO);
+
+        ArgumentCaptor<Usuario> usuarioCaptor = ArgumentCaptor.forClass(Usuario.class);
+        ArgumentCaptor<String> claveCaptor = ArgumentCaptor.forClass(String.class);
+        InOrder orden = inOrder(passwordEncoder, repository, correoService);
+        orden.verify(passwordEncoder).encode(claveCaptor.capture());
+        orden.verify(repository).save(usuarioCaptor.capture());
+        orden.verify(correoService).enviarClaveTemporal(same(usuarioCaptor.getValue()), eq(claveCaptor.getValue()));
+
+        assertThat(claveCaptor.getValue()).matches("Tec\\d{6}!");
+        assertThat(usuarioCaptor.getValue().getContrasena()).isEqualTo("hash");
+        assertThat(usuarioCaptor.getValue().getDebeCambiarClave()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Si no sale el correo con la clave temporal, la cuenta del técnico no se crea y la clave no se devuelve")
+    void crearTecnicoConCorreoFallido() {
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+        when(repository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new MailSendException("El correo no está configurado"))
+                .when(correoService).enviarClaveTemporal(any(Usuario.class), anyString());
+
+        assertThatThrownBy(() -> service.crearTecnico(tecnicoValido()))
+                .isInstanceOf(CorreoNoEnviadoException.class)
+                .hasMessage("No se pudo enviar la contraseña temporal a pedro.soto@induztek.cl. "
+                        + "La cuenta no se creó: revisa la configuración del correo e inténtalo de nuevo.");
+    }
+
+    @Test
+    @DisplayName("Crear un técnico con números en el nombre responde solicitud inválida")
+    void crearTecnicoConNombreInvalido() {
+        TecnicoCrearDTO dto = tecnicoValido();
+        dto.setNombre("Pedro2");
+
+        assertThatThrownBy(() -> service.crearTecnico(dto))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("El nombre y el apellido deben tener solo letras, entre 2 y 30");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Crear un técnico con RUT inválido responde solicitud inválida")
+    void crearTecnicoConRutInvalido() {
+        TecnicoCrearDTO dto = tecnicoValido();
+        dto.setRut("11.111.111-1");
+
+        assertThatThrownBy(() -> service.crearTecnico(dto))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("RUT inválido");
+    }
+
+    @Test
+    @DisplayName("Crear un técnico con teléfono o correo inválido responde solicitud inválida")
+    void crearTecnicoConContactoInvalido() {
+        TecnicoCrearDTO telefonoMalo = tecnicoValido();
+        telefonoMalo.setTelefono("1111111");
+        TecnicoCrearDTO correoMalo = tecnicoValido();
+        correoMalo.setCorreo("1111@asdas.cl");
+        TecnicoCrearDTO apellidoMalo = tecnicoValido();
+        apellidoMalo.setApellido("S");
+
+        assertThatThrownBy(() -> service.crearTecnico(telefonoMalo))
+                .hasMessage("Teléfono inválido. Ejemplo: +56 9 1234 5678");
+        assertThatThrownBy(() -> service.crearTecnico(correoMalo))
+                .hasMessage("Correo electrónico inválido");
+        assertThatThrownBy(() -> service.crearTecnico(apellidoMalo))
+                .hasMessage("El nombre y el apellido deben tener solo letras, entre 2 y 30");
+    }
+
+    @Test
+    @DisplayName("Crear un técnico con RUT o correo ya registrado responde conflicto")
+    void crearTecnicoDuplicado() {
+        when(repository.existsByRut("15.234.567-4")).thenReturn(false);
+        when(repository.existsByCorreo("pedro.soto@induztek.cl")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.crearTecnico(tecnicoValido()))
+                .isInstanceOf(ConflictoException.class)
+                .hasMessage("El RUT o el correo ya están registrados");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente guarda los datos normalizados y envía la clave temporal")
+    void crearClienteExitoso() {
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+        when(repository.save(any(Usuario.class))).thenAnswer(inv -> {
+            Usuario u = inv.getArgument(0);
+            u.setId(30L);
+            return u;
+        });
+        UsuarioCreadoDTO resultado = service.crearCliente(clienteValido());
+
+        assertThat(resultado.getUsuario().getIdUsuario()).isEqualTo(30L);
+        assertThat(resultado.getUsuario().getIdRol()).isEqualTo(4);
+
+        ArgumentCaptor<Usuario> usuarioCaptor = ArgumentCaptor.forClass(Usuario.class);
+        ArgumentCaptor<String> claveCaptor = ArgumentCaptor.forClass(String.class);
+        verify(repository).save(usuarioCaptor.capture());
+        verify(passwordEncoder).encode(claveCaptor.capture());
+
+        Usuario guardado = usuarioCaptor.getValue();
+        assertThat(guardado.getRol()).isEqualTo(Usuario.ROL_CLIENTE);
+        assertThat(guardado.getActivo()).isTrue();
+        assertThat(guardado.getRut()).isEqualTo("12.345.678-5");
+        assertThat(guardado.getNombre()).isEqualTo("Servicios del Sur SpA");
+        assertThat(guardado.getCorreo()).isEqualTo("contacto@empresa.cl");
+        assertThat(guardado.getTelefono()).isEqualTo("+56 9 1234 5678");
+        assertThat(guardado.getGiro()).isEqualTo("Mantención industrial");
+        assertThat(guardado.getContactoNombre()).isEqualTo("María Pérez");
+        assertThat(guardado.getContactoCargo()).isEqualTo("Jefa de Operaciones");
+        assertThat(guardado.getContrasena()).isEqualTo("hash");
+        assertThat(guardado.getDebeCambiarClave()).isTrue();
+        assertThat(claveCaptor.getValue()).matches("Cli\\d{6}!");
+        verify(correoService).enviarClaveTemporal(same(guardado), eq(claveCaptor.getValue()));
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente admite datos opcionales vacíos")
+    void crearClienteSinDatosOpcionales() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setGiro("   ");
+        dto.setContactoNombre("");
+        dto.setContactoCargo(null);
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+        when(repository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UsuarioCreadoDTO resultado = service.crearCliente(dto);
+
+        assertThat(resultado.getUsuario().getGiro()).isNull();
+        assertThat(resultado.getUsuario().getContactoNombre()).isNull();
+        assertThat(resultado.getUsuario().getContactoCargo()).isNull();
+        verify(correoService).enviarClaveTemporal(any(Usuario.class), anyString());
+    }
+
+    @Test
+    @DisplayName("Si no sale el correo con la clave temporal, la empresa no se crea")
+    void crearClienteConCorreoFallido() {
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
+        when(repository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new MailSendException("Authentication failed"))
+                .when(correoService).enviarClaveTemporal(any(Usuario.class), anyString());
+
+        assertThatThrownBy(() -> service.crearCliente(clienteValido()))
+                .isInstanceOf(CorreoNoEnviadoException.class)
+                .hasMessageContaining("contacto@empresa.cl");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con RUT inválido responde solicitud inválida")
+    void crearClienteConRutInvalido() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setRut("12345678-9");
+
+        verificarClienteInvalido(dto, "RUT inválido");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con razón social sin letras responde solicitud inválida")
+    void crearClienteConRazonSocialInvalida() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setRazonSocial("123 & 456");
+
+        verificarClienteInvalido(dto, "La razón social debe tener entre 2 y 150 caracteres y al menos una letra");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con números en el nombre de contacto responde solicitud inválida")
+    void crearClienteConNombreContactoInvalido() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setContactoNombre("María 2");
+
+        verificarClienteInvalido(dto, "El nombre de contacto debe tener solo letras, entre 2 y 60");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con un cargo de contacto sin letras responde solicitud inválida")
+    void crearClienteConCargoContactoSinLetras() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setContactoCargo("123-456");
+
+        verificarClienteInvalido(dto, "El cargo de contacto no es válido");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con un cargo de contacto de más de 60 caracteres responde solicitud inválida")
+    void crearClienteConCargoContactoLargo() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setContactoCargo("A".repeat(61));
+
+        verificarClienteInvalido(dto, "El cargo de contacto no es válido");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente sin teléfono responde solicitud inválida")
+    void crearClienteSinTelefono() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setTelefono(null);
+
+        verificarClienteInvalido(dto, "Teléfono inválido. Ejemplo: +56 9 1234 5678");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con teléfono inválido responde solicitud inválida")
+    void crearClienteConTelefonoInvalido() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setTelefono("999999999");
+
+        verificarClienteInvalido(dto, "Teléfono inválido. Ejemplo: +56 9 1234 5678");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con correo inválido responde solicitud inválida")
+    void crearClienteConCorreoInvalido() {
+        ClienteCrearDTO dto = clienteValido();
+        dto.setCorreo("123@empresa.cl");
+
+        verificarClienteInvalido(dto, "Correo electrónico inválido");
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con RUT ya registrado responde conflicto")
+    void crearClienteConRutDuplicado() {
+        when(repository.existsByRut("12.345.678-5")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.crearCliente(clienteValido()))
+                .isInstanceOf(ConflictoException.class)
+                .hasMessage("El RUT o el correo ya están registrados");
+        verify(repository, never()).save(any());
+        verifyNoInteractions(correoService);
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente con correo ya registrado responde conflicto")
+    void crearClienteConCorreoDuplicado() {
+        when(repository.existsByCorreo("contacto@empresa.cl")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.crearCliente(clienteValido()))
+                .isInstanceOf(ConflictoException.class)
+                .hasMessage("El RUT o el correo ya están registrados");
+        verify(repository, never()).save(any());
+        verifyNoInteractions(correoService);
+    }
+
+    private ClienteCrearDTO clienteValido() {
+        ClienteCrearDTO dto = new ClienteCrearDTO();
+        dto.setRut("12345678-5");
+        dto.setRazonSocial(" Servicios del Sur SpA ");
+        dto.setGiro(" Mantención industrial ");
+        dto.setContactoNombre(" María Pérez ");
+        dto.setContactoCargo(" Jefa de Operaciones ");
+        dto.setTelefono(" +56 9 1234 5678 ");
+        dto.setCorreo(" Contacto@Empresa.CL ");
+        return dto;
+    }
+
+    private void verificarClienteInvalido(ClienteCrearDTO dto, String mensaje) {
+        assertThatThrownBy(() -> service.crearCliente(dto))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage(mensaje);
+        verifyNoInteractions(repository, passwordEncoder, correoService);
+    }
+
+    @Test
+    @DisplayName("El contacto de un técnico activo devuelve su nombre, correo y teléfono")
+    void contactoTecnicoActivo() {
+        Usuario tecnico = usuario(1L, "tecnico@induztek.cl", Usuario.ROL_TECNICO, true, "hash");
+        tecnico.setTelefono("+56 9 8765 4321");
+        when(repository.findById(1L)).thenReturn(Optional.of(tecnico));
+
+        ContactoTecnicoDTO contacto = service.contactoTecnico(1L);
+
+        assertThat(contacto.correo()).isEqualTo("tecnico@induztek.cl");
+        assertThat(contacto.telefono()).isEqualTo("+56 9 8765 4321");
+    }
+
+    @Test
+    @DisplayName("Pedir el contacto de un usuario que no es técnico responde no encontrado")
+    void contactoDeNoTecnicoNoSeEntrega() {
+        when(repository.findById(10L)).thenReturn(Optional.of(usuario(10L, "cliente@induztek.cl", Usuario.ROL_CLIENTE, true, "hash")));
+
+        assertThatThrownBy(() -> service.contactoTecnico(10L))
+                .isInstanceOf(RecursoNoEncontradoException.class)
+                .hasMessage("Técnico no encontrado");
     }
 }

@@ -12,4 +12,5 @@ public class AuthRespuestaDTO {
     private String token;
     private String rol;
     private UsuarioMostrarDTO usuario;
+    private boolean debeCambiarClave;
 }

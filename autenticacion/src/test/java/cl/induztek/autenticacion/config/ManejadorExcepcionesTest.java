@@ -3,6 +3,7 @@ package cl.induztek.autenticacion.config;
 import org.springframework.mock.http.MockHttpInputMessage;
 import cl.induztek.autenticacion.exception.AccesoDenegadoException;
 import cl.induztek.autenticacion.exception.ConflictoException;
+import cl.induztek.autenticacion.exception.CorreoNoEnviadoException;
 import cl.induztek.autenticacion.exception.CredencialesInvalidasException;
 import cl.induztek.autenticacion.exception.RecursoNoEncontradoException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
@@ -127,5 +128,15 @@ class ManejadorExcepcionesTest {
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(respuesta.getBody()).containsEntry("estado", 503);
         assertThat(respuesta.getBody()).containsEntry("mensaje", "No se pudo enviar el correo, intenta más tarde");
+    }
+
+    @Test
+    @DisplayName("Si no sale la clave temporal de una cuenta nueva responde 503 con el motivo")
+    void correoNoEnviadoAlCrearCuenta() {
+        ResponseEntity<Map<String, Object>> respuesta = manejador.manejarCorreoNoEnviado(
+                new CorreoNoEnviadoException("La cuenta no se creó"));
+
+        assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(respuesta.getBody()).containsEntry("mensaje", "La cuenta no se creó");
     }
 }

@@ -15,6 +15,12 @@ public final class RutValidador {
         if (!cuerpo.chars().allMatch(Character::isDigit)) {
             return false;
         }
+        if (cuerpo.length() < 7 || cuerpo.length() > 8) {
+            return false;
+        }
+        if (cuerpo.chars().allMatch(c -> c == cuerpo.charAt(0))) {
+            return false;
+        }
         return calcularDv(cuerpo) == dv;
     }
 

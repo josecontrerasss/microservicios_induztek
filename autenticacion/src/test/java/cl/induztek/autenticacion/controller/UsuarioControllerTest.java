@@ -5,7 +5,11 @@ import cl.induztek.autenticacion.exception.ConflictoException;
 import cl.induztek.autenticacion.exception.RecursoNoEncontradoException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import cl.induztek.autenticacion.model.CambiarClaveDTO;
+import cl.induztek.autenticacion.model.ClienteCrearDTO;
+import cl.induztek.autenticacion.model.ContactoTecnicoDTO;
+import cl.induztek.autenticacion.model.TecnicoCrearDTO;
 import cl.induztek.autenticacion.model.UsuarioActualizarDTO;
+import cl.induztek.autenticacion.model.UsuarioCreadoDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
 import cl.induztek.autenticacion.security.JwtFiltro;
 import cl.induztek.autenticacion.security.UsuarioToken;
@@ -29,12 +33,22 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class UsuarioControllerTest {
+
+    private static final String CLIENTE_VALIDO = """
+            {
+              "rut": "12345678-5",
+              "razonSocial": "Servicios del Sur SpA",
+              "telefono": "912345678",
+              "correo": "contacto@empresa.cl"
+            }
+            """;
 
     @Mock
     private UsuarioService usuarioService;
@@ -265,4 +279,101 @@ class UsuarioControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errores.claveNueva").exists());
     }
+
+    @Test
+    @DisplayName("Un supervisor crea un técnico y recibe 201 con la clave temporal si el correo falla")
+    void supervisorCreaTecnico() throws Exception {
+        UsuarioMostrarDTO tecnico = new UsuarioMostrarDTO();
+        tecnico.setIdUsuario(20L);
+        tecnico.setNombre("Pedro Soto");
+        tecnico.setRol("TECNICO");
+        when(usuarioService.crearTecnico(any(TecnicoCrearDTO.class)))
+                .thenReturn(new UsuarioCreadoDTO(tecnico));
+
+        mockMvc.perform(post("/usuarios/tecnicos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rut\":\"15234567-4\",\"nombre\":\"Pedro\",\"apellido\":\"Soto\",\"telefono\":\"987654321\",\"correo\":\"pedro@induztek.cl\"}")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(3L, "SUPERVISOR")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.usuario.nombre").value("Pedro Soto"))
+                .andExpect(jsonPath("$.correoEnviado").doesNotExist())
+                .andExpect(jsonPath("$.claveTemporal").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("Un técnico no puede crear técnicos y recibe 403")
+    void tecnicoNoPuedeCrearTecnicos() throws Exception {
+        mockMvc.perform(post("/usuarios/tecnicos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rut\":\"15234567-4\",\"nombre\":\"Pedro\",\"apellido\":\"Soto\",\"telefono\":\"987654321\",\"correo\":\"pedro@induztek.cl\"}")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(1L, "TECNICO")))
+                .andExpect(status().isForbidden());
+        verify(usuarioService, never()).crearTecnico(any());
+    }
+
+    @Test
+    @DisplayName("Un supervisor crea una empresa cliente y recibe 201 sin la clave si se envió por correo")
+    void supervisorCreaCliente() throws Exception {
+        UsuarioMostrarDTO cliente = new UsuarioMostrarDTO();
+        cliente.setIdUsuario(30L);
+        cliente.setNombre("Servicios del Sur SpA");
+        cliente.setRol("CLIENTE");
+        when(usuarioService.crearCliente(any(ClienteCrearDTO.class)))
+                .thenReturn(new UsuarioCreadoDTO(cliente));
+
+        mockMvc.perform(post("/usuarios/clientes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CLIENTE_VALIDO)
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(3L, "SUPERVISOR")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.usuario.nombre").value("Servicios del Sur SpA"))
+                .andExpect(jsonPath("$.usuario.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.correoEnviado").doesNotExist())
+                .andExpect(jsonPath("$.claveTemporal").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("Un técnico no puede crear empresas cliente y recibe 403")
+    void tecnicoNoPuedeCrearCliente() throws Exception {
+        mockMvc.perform(post("/usuarios/clientes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CLIENTE_VALIDO)
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(1L, "TECNICO")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.mensaje").value("Solo el supervisor puede crear empresas"));
+
+        verify(usuarioService, never()).crearCliente(any());
+    }
+
+    @Test
+    @DisplayName("Crear una empresa cliente sin razón social responde 400")
+    void crearClienteSinRazonSocialResponde400() throws Exception {
+        mockMvc.perform(post("/usuarios/clientes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rut": "12345678-5",
+                                  "telefono": "912345678",
+                                  "correo": "contacto@empresa.cl"
+                                }
+                                """)
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(3L, "SUPERVISOR")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errores.razonSocial").value("La razón social es obligatoria"));
+
+        verify(usuarioService, never()).crearCliente(any());
+    }
+
+    @Test
+    @DisplayName("Una empresa consulta el contacto de su técnico y recibe nombre, correo y teléfono")
+    void clienteConsultaContactoTecnico() throws Exception {
+        when(usuarioService.contactoTecnico(1L)).thenReturn(new ContactoTecnicoDTO(1L, "Juan Pérez", "tecnico@induztek.cl", "+56 9 8765 4321"));
+
+        mockMvc.perform(get("/usuarios/tecnicos/1/contacto")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(10L, "CLIENTE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nombre").value("Juan Pérez"))
+                .andExpect(jsonPath("$.telefono").value("+56 9 8765 4321"));
+    }
+
 }

@@ -4,8 +4,6 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,21 +21,18 @@ public class RecuperacionClaveService {
     private final UsuarioRepository usuarioRepository;
     private final CodigoRecuperacionRepository codigoRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JavaMailSender mailSender;
+    private final CorreoService correoService;
     private final SecureRandom aleatorio = new SecureRandom();
     private final long minutosValidez;
-    private final String remitente;
 
     public RecuperacionClaveService(UsuarioRepository usuarioRepository, CodigoRecuperacionRepository codigoRepository,
-            PasswordEncoder passwordEncoder, JavaMailSender mailSender,
-            @Value("${recuperacion.minutos-validez}") long minutosValidez,
-            @Value("${recuperacion.remitente}") String remitente) {
+            PasswordEncoder passwordEncoder, CorreoService correoService,
+            @Value("${recuperacion.minutos-validez}") long minutosValidez) {
         this.usuarioRepository = usuarioRepository;
         this.codigoRepository = codigoRepository;
         this.passwordEncoder = passwordEncoder;
-        this.mailSender = mailSender;
+        this.correoService = correoService;
         this.minutosValidez = minutosValidez;
-        this.remitente = remitente.isBlank() ? "no-responder@induztek.cl" : remitente;
     }
 
     @Transactional
@@ -58,6 +53,7 @@ public class RecuperacionClaveService {
         codigo.setUsado(true);
         codigoRepository.save(codigo);
         usuario.setContrasena(passwordEncoder.encode(dto.getClaveNueva()));
+        usuario.setDebeCambiarClave(false);
         usuarioRepository.save(usuario);
     }
 
@@ -68,14 +64,6 @@ public class RecuperacionClaveService {
         codigo.setExpiraEn(LocalDateTime.now().plusMinutes(minutosValidez));
         codigo.setUsado(false);
         codigoRepository.save(codigo);
-
-        SimpleMailMessage correo = new SimpleMailMessage();
-        correo.setFrom(remitente);
-        correo.setTo(usuario.getCorreo());
-        correo.setSubject("Induztek - Código para restablecer tu contraseña");
-        correo.setText("Hola " + usuario.getNombre() + ",\n\n"
-                + "Tu código para restablecer la contraseña es: " + codigo.getCodigo() + "\n\n"
-                + "Vence en " + minutosValidez + " minutos. Si no lo pediste, ignora este correo.");
-        mailSender.send(correo);
+        correoService.enviarCodigoRecuperacion(usuario, codigo.getCodigo(), minutosValidez);
     }
 }

@@ -45,6 +45,9 @@ public class Usuario {
     @Column(nullable = false)
     private Boolean activo = true;
 
+    @Column(name = "debe_cambiar_clave", nullable = false)
+    private Boolean debeCambiarClave = false;
+
     @Column(length = 150)
     private String giro;
 
