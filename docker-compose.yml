@@ -68,6 +68,9 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/protocolos
       DB_CLAVE: ${DB_CLAVE:-induztek}
       JWT_SECRETO: ${JWT_SECRETO:-induztek-secreto-de-desarrollo-cambiar-en-produccion-2026}
+      FOTOS_DIR: /app/fotos
+    volumes:
+      - fotos-protocolos:/app/fotos
     ports:
       - "8083:8083"
     depends_on:
@@ -94,3 +97,4 @@ services:
 
 volumes:
   mysql-datos:
+  fotos-protocolos:

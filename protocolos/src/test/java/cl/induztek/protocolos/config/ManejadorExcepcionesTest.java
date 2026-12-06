@@ -14,6 +14,8 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.Map;
 
@@ -84,5 +86,23 @@ class ManejadorExcepcionesTest {
         ResponseEntity<Map<String, Object>> respuesta = manejador.manejarCuerpoIlegible(ex);
         assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(respuesta.getBody()).containsEntry("estado", 400).containsEntry("mensaje", "El cuerpo de la solicitud no es válido");
+    }
+
+    @Test
+    @DisplayName("La carga que supera el límite de tamaño responde 400")
+    void tamanoFotoExcedidoRetorna400() {
+        MaxUploadSizeExceededException ex = new MaxUploadSizeExceededException(5L * 1024 * 1024);
+        ResponseEntity<Map<String, Object>> respuesta = manejador.manejarTamanoFotoExcedido(ex);
+        assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(respuesta.getBody()).containsEntry("estado", 400).containsEntry("mensaje", "La foto supera los 5 MB");
+    }
+
+    @Test
+    @DisplayName("La carga sin la parte de la foto responde 400")
+    void fotoAusenteRetorna400() {
+        MissingServletRequestPartException ex = new MissingServletRequestPartException("archivo");
+        ResponseEntity<Map<String, Object>> respuesta = manejador.manejarFotoAusente(ex);
+        assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(respuesta.getBody()).containsEntry("estado", 400).containsEntry("mensaje", "Falta la foto");
     }
 }

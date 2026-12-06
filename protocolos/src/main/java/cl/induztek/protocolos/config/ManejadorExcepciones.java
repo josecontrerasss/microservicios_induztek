@@ -12,6 +12,8 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -61,6 +63,16 @@ public class ManejadorExcepciones {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> manejarCuerpoIlegible(HttpMessageNotReadableException ex) {
         return construirRespuesta(HttpStatus.BAD_REQUEST, "El cuerpo de la solicitud no es válido", null);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> manejarTamanoFotoExcedido(MaxUploadSizeExceededException ex) {
+        return construirRespuesta(HttpStatus.BAD_REQUEST, "La foto supera los 5 MB", null);
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<Map<String, Object>> manejarFotoAusente(MissingServletRequestPartException ex) {
+        return construirRespuesta(HttpStatus.BAD_REQUEST, "Falta la foto", null);
     }
 
     @ExceptionHandler(ServicioNoDisponibleException.class)

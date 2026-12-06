@@ -1,5 +1,6 @@
 package cl.induztek.protocolos.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -43,6 +44,9 @@ public class ProtocoloDTO {
     @Size(max = 30)
     private String estado;
 
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String motivoRechazo;
+
     @NotBlank(message = "El resultado es obligatorio")
     @Size(max = 30)
     private String resultado;
@@ -50,5 +54,5 @@ public class ProtocoloDTO {
     private Boolean sincronizado;
 
     @Size(max = 255)
-    private String fotoPath;
+    private String fotoUrl;
 }

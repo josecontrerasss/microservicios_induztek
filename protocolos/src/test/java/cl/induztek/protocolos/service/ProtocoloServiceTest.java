@@ -21,6 +21,7 @@ import jakarta.validation.Validator;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -109,6 +110,7 @@ class ProtocoloServiceTest {
     void crearExitosoSinMediciones() {
         ProtocoloConMedicionesDTO dto = crearDTO("P-001", 1L, 2L);
         dto.setMediciones(null);
+        dto.getProtocolo().setFotoUrl("   ");
         when(repository.findByNumero("P-001")).thenReturn(Optional.empty());
         mockInstalaciones(1L, 2L, 10L, 3L);
         when(repository.save(any(Protocolo.class))).thenAnswer(inv -> {
@@ -120,6 +122,7 @@ class ProtocoloServiceTest {
         ProtocoloConMedicionesDTO resultado = service.crear(dto, tecnico, autorizacion);
 
         assertThat(resultado.getMediciones()).isEmpty();
+        assertThat(resultado.getProtocolo().getFotoUrl()).isNull();
     }
 
     @Test
@@ -278,6 +281,43 @@ class ProtocoloServiceTest {
     }
 
     @Test
+    @DisplayName("Protocolo nuevo con URL de foto inválida queda en rechazados")
+    void sincronizarConFotoUrlInvalidaEsRechazado() {
+        ProtocoloConMedicionesDTO item = crearDTO("P-001", 1L, 2L);
+        item.getProtocolo().setFotoUrl("/api/protocolos/fotos/foto.jpg");
+        when(validator.validate(item)).thenReturn(Collections.emptySet());
+        when(repository.findByNumero("P-001")).thenReturn(Optional.empty());
+
+        SyncRespuestaDTO resultado = service.sincronizar(List.of(item), tecnico, autorizacion);
+
+        assertThat(resultado.getSincronizados()).isZero();
+        assertThat(resultado.getAceptados()).isEmpty();
+        assertThat(resultado.getRechazados()).containsExactly("P-001: La URL de la foto no es válida");
+        verify(repository, never()).save(any(Protocolo.class));
+    }
+
+    @Test
+    @DisplayName("Protocolo con URL de foto válida se sincroniza y guarda la URL recortada")
+    void sincronizarConFotoUrlValidaGuardaLaUrl() {
+        String url = "/api/protocolos/fotos/123e4567-e89b-12d3-a456-426614174000.jpg";
+        ProtocoloConMedicionesDTO item = crearDTO("P-001", 1L, 2L);
+        item.getProtocolo().setFotoUrl("  " + url + "  ");
+        when(validator.validate(item)).thenReturn(Collections.emptySet());
+        when(repository.findByNumero("P-001")).thenReturn(Optional.empty());
+        mockInstalaciones(1L, 2L, 10L, 3L);
+        when(repository.save(any(Protocolo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SyncRespuestaDTO resultado = service.sincronizar(List.of(item), tecnico, autorizacion);
+
+        assertThat(resultado.getSincronizados()).isEqualTo(1);
+        assertThat(resultado.getAceptados()).containsExactly("P-001");
+        assertThat(resultado.getRechazados()).isEmpty();
+        ArgumentCaptor<Protocolo> captor = ArgumentCaptor.forClass(Protocolo.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().getFotoUrl()).isEqualTo(url);
+    }
+
+    @Test
     @DisplayName("Protocolo nuevo con visita inexistente se rechaza en sincronización")
     void sincronizarItemNuevoConSolicitudInvalidaEsRechazado() {
         ProtocoloConMedicionesDTO item = crearDTO("P-001", 1L, 2L);
@@ -319,9 +359,11 @@ class ProtocoloServiceTest {
     @DisplayName("Cliente consulta un protocolo propio y lo ve")
     void obtenerComoClienteCorrectoRetornaProtocolo() {
         Protocolo p = crearProtocolo(1L, 3L, 1L);
+        p.setFotoUrl("/api/protocolos/fotos/123e4567-e89b-12d3-a456-426614174000.png");
         when(repository.findById(1L)).thenReturn(Optional.of(p));
         ProtocoloConMedicionesDTO resultado = service.obtener(1L, cliente);
         assertThat(resultado.getProtocolo().getNumero()).isEqualTo("P-001");
+        assertThat(resultado.getProtocolo().getFotoUrl()).isEqualTo(p.getFotoUrl());
     }
 
     @Test
@@ -426,7 +468,7 @@ class ProtocoloServiceTest {
     @Test
     @DisplayName("Técnico intenta aprobar o rechazar protocolo y se le deniega")
     void cambiarEstadoConRolIncorrectoLanzaAccesoDenegado() {
-        assertThatThrownBy(() -> service.cambiarEstado(1L, true, tecnico))
+        assertThatThrownBy(() -> service.cambiarEstado(1L, true, null, tecnico))
                 .isInstanceOf(AccesoDenegadoException.class);
     }
 
@@ -434,7 +476,7 @@ class ProtocoloServiceTest {
     @DisplayName("Supervisor revisa protocolo inexistente y no se encuentra")
     void cambiarEstadoNoEncontradoLanzaRecursoNoEncontrado() {
         when(repository.findById(1L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.cambiarEstado(1L, true, supervisor))
+        assertThatThrownBy(() -> service.cambiarEstado(1L, true, null, supervisor))
                 .isInstanceOf(RecursoNoEncontradoException.class)
                 .hasMessage("Protocolo no encontrado");
     }
@@ -445,31 +487,39 @@ class ProtocoloServiceTest {
         Protocolo p = crearProtocolo(1L, 3L, 1L);
         p.setEstado("FORMALIZADO");
         when(repository.findById(1L)).thenReturn(Optional.of(p));
-        assertThatThrownBy(() -> service.cambiarEstado(1L, true, supervisor))
+        assertThatThrownBy(() -> service.cambiarEstado(1L, true, null, supervisor))
                 .isInstanceOf(ConflictoException.class)
                 .hasMessage("El protocolo ya fue revisado");
     }
 
     @Test
-    @DisplayName("Supervisor aprueba protocolo y queda formalizado")
+    @DisplayName("Supervisor aprueba protocolo, lo formaliza y deja el motivo en nulo")
     void cambiarEstadoAprobarRetornaFormalizado() {
         Protocolo p = crearProtocolo(1L, 3L, 1L);
         p.setEstado("REGISTRADO_TERRENO");
+        p.setMotivoRechazo("Motivo anterior");
         when(repository.findById(1L)).thenReturn(Optional.of(p));
         when(repository.save(any(Protocolo.class))).thenAnswer(inv -> inv.getArgument(0));
-        ProtocoloDTO resultado = service.cambiarEstado(1L, true, supervisor);
+        ProtocoloDTO resultado = service.cambiarEstado(1L, true, null, supervisor);
         assertThat(resultado.getEstado()).isEqualTo("FORMALIZADO");
+        assertThat(resultado.getMotivoRechazo()).isNull();
+        verify(repository).save(p);
+        assertThat(p.getMotivoRechazo()).isNull();
     }
 
     @Test
-    @DisplayName("Supervisor rechaza protocolo y queda anulado")
+    @DisplayName("Supervisor rechaza protocolo y guarda el estado anulado y el motivo recortado")
     void cambiarEstadoRechazarRetornaAnulado() {
         Protocolo p = crearProtocolo(1L, 3L, 1L);
         p.setEstado("REGISTRADO_TERRENO");
         when(repository.findById(1L)).thenReturn(Optional.of(p));
         when(repository.save(any(Protocolo.class))).thenAnswer(inv -> inv.getArgument(0));
-        ProtocoloDTO resultado = service.cambiarEstado(1L, false, supervisor);
+        ProtocoloDTO resultado = service.cambiarEstado(1L, false, "  Mediciones incompletas  ", supervisor);
         assertThat(resultado.getEstado()).isEqualTo("ANULADO");
+        assertThat(resultado.getMotivoRechazo()).isEqualTo("Mediciones incompletas");
+        verify(repository).save(p);
+        assertThat(p.getEstado()).isEqualTo("ANULADO");
+        assertThat(p.getMotivoRechazo()).isEqualTo("Mediciones incompletas");
     }
 
     private ProtocoloConMedicionesDTO crearDTO(String numero, Long idVisita, Long idEquipo) {

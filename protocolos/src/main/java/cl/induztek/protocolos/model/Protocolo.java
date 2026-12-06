@@ -62,11 +62,14 @@ public class Protocolo {
     @Column(nullable = false, length = 30)
     private String estado;
 
+    @Column(name = "motivo_rechazo", length = 255)
+    private String motivoRechazo;
+
     @Column(nullable = false, length = 30)
     private String resultado;
 
-    @Column(name = "foto_path", length = 255)
-    private String fotoPath;
+    @Column(name = "foto_url", length = 255)
+    private String fotoUrl;
 
     @Column(name = "fecha_sincronizacion", nullable = false, updatable = false)
     private LocalDateTime fechaSincronizacion;

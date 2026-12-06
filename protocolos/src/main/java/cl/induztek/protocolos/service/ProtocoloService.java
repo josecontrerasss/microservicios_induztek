@@ -111,7 +111,7 @@ public class ProtocoloService {
     }
 
     @Transactional
-    public ProtocoloDTO cambiarEstado(Long id, boolean aprobar, UsuarioToken usuario) {
+    public ProtocoloDTO cambiarEstado(Long id, boolean aprobar, String motivo, UsuarioToken usuario) {
         exigirRol(ROL_SUPERVISOR, usuario);
         Protocolo protocolo = repository.findById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Protocolo no encontrado"));
@@ -119,11 +119,22 @@ public class ProtocoloService {
             throw new ConflictoException("El protocolo ya fue revisado");
         }
         protocolo.setEstado(aprobar ? "FORMALIZADO" : "ANULADO");
+        protocolo.setMotivoRechazo(aprobar || motivo == null ? null : motivo.trim());
         return convertir(repository.save(protocolo));
     }
 
     private Protocolo guardar(ProtocoloConMedicionesDTO dto, UsuarioToken usuario, String autorizacion) {
         ProtocoloDTO datos = dto.getProtocolo();
+        String fotoUrl = datos.getFotoUrl();
+        if (fotoUrl != null) {
+            fotoUrl = fotoUrl.trim();
+            if (fotoUrl.isEmpty()) {
+                fotoUrl = null;
+            } else if (!FotoService.esUrlDeFoto(fotoUrl)) {
+                throw new SolicitudInvalidaException("La URL de la foto no es válida");
+            }
+        }
+
         VisitaRemotaDTO visita = instalaciones.obtenerVisita(datos.getIdVisita(), autorizacion);
         if (!usuario.idUsuario().equals(visita.getIdTecnico())) {
             throw new AccesoDenegadoException("La visita no está asignada a este técnico");
@@ -148,7 +159,7 @@ public class ProtocoloService {
         protocolo.setObservaciones(datos.getObservaciones());
         protocolo.setEstado(ESTADO_REGISTRADO);
         protocolo.setResultado(datos.getResultado());
-        protocolo.setFotoPath(datos.getFotoPath());
+        protocolo.setFotoUrl(fotoUrl);
         if (dto.getMediciones() != null) {
             for (MedicionDTO m : dto.getMediciones()) {
                 Medicion medicion = new Medicion();
@@ -219,9 +230,10 @@ public class ProtocoloService {
         dto.setDescripcionMantenimiento(p.getDescripcionMantenimiento());
         dto.setObservaciones(p.getObservaciones());
         dto.setEstado(p.getEstado());
+        dto.setMotivoRechazo(p.getMotivoRechazo());
         dto.setResultado(p.getResultado());
         dto.setSincronizado(true);
-        dto.setFotoPath(p.getFotoPath());
+        dto.setFotoUrl(p.getFotoUrl());
         return dto;
     }
 }
