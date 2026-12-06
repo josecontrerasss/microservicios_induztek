@@ -5,6 +5,7 @@ import cl.induztek.autenticacion.exception.AccesoDenegadoException;
 import cl.induztek.autenticacion.exception.ConflictoException;
 import cl.induztek.autenticacion.exception.CorreoNoEnviadoException;
 import cl.induztek.autenticacion.exception.CredencialesInvalidasException;
+import cl.induztek.autenticacion.exception.DemasiadasSolicitudesException;
 import cl.induztek.autenticacion.exception.RecursoNoEncontradoException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,6 +45,17 @@ class ManejadorExcepcionesTest {
         assertThat(respuesta.getBody()).containsEntry("estado", 404);
         assertThat(respuesta.getBody()).containsEntry("mensaje", "Usuario no encontrado con ID: 9");
         assertThat(respuesta.getBody()).doesNotContainKey("errores");
+    }
+
+    @Test
+    @DisplayName("Demasiadas solicitudes de cuenta desde la misma conexión responde 429 con el mensaje")
+    void demasiadasSolicitudes() {
+        ResponseEntity<Map<String, Object>> respuesta = manejador.manejarDemasiadasSolicitudes(
+                new DemasiadasSolicitudesException("Intenta de nuevo en una hora."));
+
+        assertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(respuesta.getBody()).containsEntry("estado", 429);
+        assertThat(respuesta.getBody()).containsEntry("mensaje", "Intenta de nuevo en una hora.");
     }
 
     @Test

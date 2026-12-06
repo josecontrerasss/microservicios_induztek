@@ -7,12 +7,14 @@ import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import cl.induztek.autenticacion.model.CambiarClaveDTO;
 import cl.induztek.autenticacion.model.ClienteCrearDTO;
 import cl.induztek.autenticacion.model.ContactoTecnicoDTO;
+import cl.induztek.autenticacion.model.SolicitudCuentaDTO;
 import cl.induztek.autenticacion.model.TecnicoCrearDTO;
 import cl.induztek.autenticacion.model.UsuarioActualizarDTO;
 import cl.induztek.autenticacion.model.UsuarioCreadoDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
 import cl.induztek.autenticacion.security.JwtFiltro;
 import cl.induztek.autenticacion.security.UsuarioToken;
+import cl.induztek.autenticacion.service.SolicitudCuentaService;
 import cl.induztek.autenticacion.service.UsuarioService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,12 +55,15 @@ class UsuarioControllerTest {
     @Mock
     private UsuarioService usuarioService;
 
+    @Mock
+    private SolicitudCuentaService solicitudService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new UsuarioController(usuarioService))
+                .standaloneSetup(new UsuarioController(usuarioService, solicitudService))
                 .setControllerAdvice(new ManejadorExcepciones())
                 .build();
     }
@@ -376,4 +381,71 @@ class UsuarioControllerTest {
                 .andExpect(jsonPath("$.telefono").value("+56 9 8765 4321"));
     }
 
+    private SolicitudCuentaDTO solicitud(String estado) {
+        return new SolicitudCuentaDTO(5L, "76.543.210-3", "Eléctrica Norte SpA", null, "Ana Rojas", null,
+                "912345678", "contacto@electricanorte.cl", "Necesitamos mantención de transformadores",
+                estado, "06-12-2026 10:30");
+    }
+
+    @Test
+    @DisplayName("El supervisor ve las solicitudes de cuenta pendientes")
+    void supervisorListaSolicitudes() throws Exception {
+        when(solicitudService.listarPendientes()).thenReturn(List.of(solicitud("PENDIENTE")));
+
+        mockMvc.perform(get("/usuarios/solicitudes")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(1L, "SUPERVISOR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].razonSocial").value("Eléctrica Norte SpA"))
+                .andExpect(jsonPath("$[0].motivo").value("Necesitamos mantención de transformadores"));
+    }
+
+    @Test
+    @DisplayName("Un técnico no puede ver las solicitudes de cuenta y recibe 403")
+    void tecnicoNoListaSolicitudes() throws Exception {
+        mockMvc.perform(get("/usuarios/solicitudes")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(3L, "TECNICO")))
+                .andExpect(status().isForbidden());
+        verify(solicitudService, never()).listarPendientes();
+    }
+
+    @Test
+    @DisplayName("El supervisor rechaza una solicitud con motivo y recibe el estado RECHAZADA")
+    void supervisorRechazaSolicitud() throws Exception {
+        when(solicitudService.rechazar(5L, "El RUT no coincide")).thenReturn(solicitud("RECHAZADA"));
+
+        mockMvc.perform(post("/usuarios/solicitudes/5/rechazar")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(1L, "SUPERVISOR"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\": \"El RUT no coincide\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("RECHAZADA"));
+    }
+
+    @Test
+    @DisplayName("Un cliente no puede rechazar solicitudes de cuenta y recibe 403")
+    void clienteNoRechazaSolicitud() throws Exception {
+        mockMvc.perform(post("/usuarios/solicitudes/5/rechazar")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(40L, "CLIENTE"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\": \"El RUT no coincide\"}"))
+                .andExpect(status().isForbidden());
+        verify(solicitudService, never()).rechazar(any(), any());
+    }
+
+    @Test
+    @DisplayName("Crear una empresa con idSolicitud aprueba la solicitud en vez de crear la empresa suelta")
+    void crearEmpresaDesdeSolicitud() throws Exception {
+        UsuarioMostrarDTO cliente = new UsuarioMostrarDTO();
+        cliente.setIdUsuario(40L);
+        cliente.setNombre("Eléctrica Norte SpA");
+        when(solicitudService.aprobar(any(ClienteCrearDTO.class))).thenReturn(new UsuarioCreadoDTO(cliente));
+
+        mockMvc.perform(post("/usuarios/clientes")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, new UsuarioToken(1L, "SUPERVISOR"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CLIENTE_VALIDO.replace("\"correo\"", "\"idSolicitud\": 5, \"correo\"")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.usuario.idUsuario").value(40));
+        verify(usuarioService, never()).crearCliente(any());
+    }
 }

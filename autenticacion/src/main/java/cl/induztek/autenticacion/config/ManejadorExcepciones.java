@@ -4,6 +4,7 @@ import cl.induztek.autenticacion.exception.AccesoDenegadoException;
 import cl.induztek.autenticacion.exception.ConflictoException;
 import cl.induztek.autenticacion.exception.CorreoNoEnviadoException;
 import cl.induztek.autenticacion.exception.CredencialesInvalidasException;
+import cl.induztek.autenticacion.exception.DemasiadasSolicitudesException;
 import cl.induztek.autenticacion.exception.RecursoNoEncontradoException;
 import cl.induztek.autenticacion.exception.SolicitudInvalidaException;
 import org.springframework.http.HttpStatus;
@@ -43,6 +44,11 @@ public class ManejadorExcepciones {
     @ExceptionHandler(ConflictoException.class)
     public ResponseEntity<Map<String, Object>> manejarConflicto(ConflictoException ex) {
         return construirRespuesta(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(DemasiadasSolicitudesException.class)
+    public ResponseEntity<Map<String, Object>> manejarDemasiadasSolicitudes(DemasiadasSolicitudesException ex) {
+        return construirRespuesta(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage(), null);
     }
 
     @ExceptionHandler(CredencialesInvalidasException.class)

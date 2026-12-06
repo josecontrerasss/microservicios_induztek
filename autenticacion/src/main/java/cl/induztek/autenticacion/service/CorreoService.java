@@ -9,6 +9,7 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 
+import cl.induztek.autenticacion.model.SolicitudCuenta;
 import cl.induztek.autenticacion.model.Usuario;
 
 @Service
@@ -47,6 +48,26 @@ public class CorreoService {
                 "Hola " + usuario.getNombre() + ",\n\n"
                 + "Tu código para restablecer la contraseña es: " + codigo + "\n\n"
                 + "Vence en " + minutosValidez + " minutos. Si no lo pediste, ignora este correo."));
+    }
+
+    public boolean enviarRechazoSolicitud(SolicitudCuenta solicitud) {
+        if (!configurado) {
+            LOGGER.warn("El correo no está configurado; no se avisó el rechazo de la solicitud con ID {}", solicitud.getId());
+            return false;
+        }
+        SimpleMailMessage correo = crearCorreo(solicitud.getCorreo(), "Induztek - Revisamos tu solicitud de cuenta",
+                "Hola " + solicitud.getContactoNombre() + ",\n\n"
+                + "Revisamos la solicitud de cuenta de " + solicitud.getRazonSocial()
+                + " (RUT " + solicitud.getRut() + ") y por ahora no podemos aprobarla.\n"
+                + "Motivo: " + solicitud.getMotivoRechazo() + "\n\n"
+                + "Si corriges los datos, puedes enviar una nueva solicitud desde la app.");
+        try {
+            mailSender.send(correo);
+            return true;
+        } catch (MailException e) {
+            LOGGER.warn("No se pudo avisar el rechazo de la solicitud con ID: {}", solicitud.getId());
+            return false;
+        }
     }
 
     private SimpleMailMessage crearCorreo(String destinatario, String asunto, String texto) {

@@ -7,8 +7,11 @@ import cl.induztek.autenticacion.model.AuthRespuestaDTO;
 import cl.induztek.autenticacion.model.LoginDTO;
 import cl.induztek.autenticacion.model.RecuperarClaveDTO;
 import cl.induztek.autenticacion.model.RestablecerClaveDTO;
+import cl.induztek.autenticacion.model.SolicitudCuentaCrearDTO;
+import cl.induztek.autenticacion.model.SolicitudCuentaDTO;
 import cl.induztek.autenticacion.model.UsuarioMostrarDTO;
 import cl.induztek.autenticacion.service.RecuperacionClaveService;
+import cl.induztek.autenticacion.service.SolicitudCuentaService;
 import cl.induztek.autenticacion.service.UsuarioService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,12 +43,15 @@ class AuthControllerTest {
     @Mock
     private RecuperacionClaveService recuperacionService;
 
+    @Mock
+    private SolicitudCuentaService solicitudService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new AuthController(usuarioService, recuperacionService))
+                .standaloneSetup(new AuthController(usuarioService, recuperacionService, solicitudService))
                 .setControllerAdvice(new ManejadorExcepciones())
                 .build();
     }
@@ -53,7 +59,7 @@ class AuthControllerTest {
     @Test
     @DisplayName("La ruta de registro público ya no existe y responde 404")
     void rutaDeRegistroResponde404() throws Exception {
-        MockMvcBuilders.standaloneSetup(new AuthController(usuarioService, recuperacionService))
+        MockMvcBuilders.standaloneSetup(new AuthController(usuarioService, recuperacionService, solicitudService))
                 .build()
                 .perform(post("/auth/registro"))
                 .andExpect(status().isNotFound());
@@ -220,4 +226,45 @@ class AuthControllerTest {
             }
             """;
 
+    private SolicitudCuentaDTO solicitudRecibida() {
+        return new SolicitudCuentaDTO(5L, "76.543.210-3", "Eléctrica Norte SpA", null, "Ana Rojas", null,
+                "912345678", "contacto@electricanorte.cl", "Necesitamos mantención de transformadores",
+                "PENDIENTE", "06-12-2026 10:30");
+    }
+
+    @Test
+    @DisplayName("Solicitar cuenta responde 201 y usa la última IP de X-Forwarded-For, la que agrega el gateway")
+    void solicitarCuentaUsaUltimaIpReenviada() throws Exception {
+        when(solicitudService.crear(any(SolicitudCuentaCrearDTO.class), eq("200.1.2.3"))).thenReturn(solicitudRecibida());
+
+        mockMvc.perform(post("/auth/solicitudes")
+                        .header("X-Forwarded-For", "1.1.1.1, 200.1.2.3")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(SOLICITUD_VALIDA))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.idSolicitud").value(5))
+                .andExpect(jsonPath("$.estado").value("PENDIENTE"));
+    }
+
+    @Test
+    @DisplayName("Solicitar cuenta sin X-Forwarded-For usa la IP de la conexión")
+    void solicitarCuentaSinCabeceraUsaIpDeConexion() throws Exception {
+        when(solicitudService.crear(any(SolicitudCuentaCrearDTO.class), eq("127.0.0.1"))).thenReturn(solicitudRecibida());
+
+        mockMvc.perform(post("/auth/solicitudes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(SOLICITUD_VALIDA))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("Solicitar cuenta con un motivo de menos de 10 caracteres responde 400 y no llega al servicio")
+    void solicitarCuentaConMotivoCorto() throws Exception {
+        mockMvc.perform(post("/auth/solicitudes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(SOLICITUD_VALIDA.replace("Necesitamos mantención de transformadores", "corto")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errores.motivo").value("El motivo debe tener entre 10 y 500 caracteres"));
+        verify(solicitudService, never()).crear(any(), anyString());
+    }
 }

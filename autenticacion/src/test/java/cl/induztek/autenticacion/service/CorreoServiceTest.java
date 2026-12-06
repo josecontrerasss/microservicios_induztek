@@ -1,6 +1,7 @@
 package cl.induztek.autenticacion.service;
 
 import static org.mockito.Mockito.verifyNoInteractions;
+import cl.induztek.autenticacion.model.SolicitudCuenta;
 import cl.induztek.autenticacion.model.Usuario;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -139,4 +140,49 @@ class CorreoServiceTest {
                 .hasMessage("Gmail rechazó la conexión");
     }
 
+    @Test
+    @DisplayName("El rechazo de una solicitud de cuenta llega al correo del solicitante con el motivo")
+    void enviarRechazoSolicitud() {
+        CorreoService service = new CorreoService(mailSender, "cuentas@induztek.cl", "induztekapp@gmail.com");
+
+        assertThat(service.enviarRechazoSolicitud(solicitudRechazada())).isTrue();
+
+        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(captor.capture());
+        SimpleMailMessage correo = captor.getValue();
+        assertThat(correo.getTo()).containsExactly("contacto@electricanorte.cl");
+        assertThat(correo.getSubject()).isEqualTo("Induztek - Revisamos tu solicitud de cuenta");
+        assertThat(correo.getText()).contains("Hola Ana Rojas", "Eléctrica Norte SpA", "76.543.210-3",
+                "Motivo: El RUT no coincide con la razón social");
+    }
+
+    @Test
+    @DisplayName("Sin cuenta de correo configurada, el rechazo no intenta enviar y devuelve falso")
+    void enviarRechazoSolicitudSinCorreoConfigurado() {
+        CorreoService service = new CorreoService(mailSender, "cuentas@induztek.cl", "");
+
+        assertThat(service.enviarRechazoSolicitud(solicitudRechazada())).isFalse();
+        verifyNoInteractions(mailSender);
+    }
+
+    @Test
+    @DisplayName("Si falla el envío del rechazo, el servicio devuelve falso sin lanzar error")
+    void enviarRechazoSolicitudConFallo() {
+        CorreoService service = new CorreoService(mailSender, "cuentas@induztek.cl", "induztekapp@gmail.com");
+        doThrow(new MailSendException("Gmail rechazó la conexión"))
+                .when(mailSender).send(any(SimpleMailMessage.class));
+
+        assertThat(service.enviarRechazoSolicitud(solicitudRechazada())).isFalse();
+    }
+
+    private SolicitudCuenta solicitudRechazada() {
+        SolicitudCuenta solicitud = new SolicitudCuenta();
+        solicitud.setId(7L);
+        solicitud.setRut("76.543.210-3");
+        solicitud.setRazonSocial("Eléctrica Norte SpA");
+        solicitud.setContactoNombre("Ana Rojas");
+        solicitud.setCorreo("contacto@electricanorte.cl");
+        solicitud.setMotivoRechazo("El RUT no coincide con la razón social");
+        return solicitud;
+    }
 }

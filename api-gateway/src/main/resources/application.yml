@@ -9,6 +9,7 @@ spring:
     gateway:
       server:
         webmvc:
+          trusted-proxies: ".*"
           routes:
             - id: ruta-autenticacion
               uri: lb://autenticacion
