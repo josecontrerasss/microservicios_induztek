@@ -10,7 +10,7 @@ public interface InstalacionRepository extends JpaRepository<Instalacion, Long> 
 
     List<Instalacion> findByIdClienteOrderByNombreAsc(Long idCliente);
 
-    boolean existsByCodigo(String codigo);
+    boolean existsByIdClienteAndCodigo(Long idCliente, String codigo);
 
     @Query("SELECT i FROM Instalacion i WHERE i.id IN (SELECT v.idInstalacion FROM Visita v WHERE v.idTecnico = :idTecnico) ORDER BY i.nombre")
     List<Instalacion> findAsignadasATecnico(@Param("idTecnico") Long idTecnico);

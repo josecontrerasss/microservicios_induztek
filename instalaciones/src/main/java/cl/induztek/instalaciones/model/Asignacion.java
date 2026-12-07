@@ -9,6 +9,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -34,6 +35,9 @@ public class Asignacion {
 
     @Column(name = "fecha_asignacion", nullable = false, updatable = false)
     private LocalDateTime fechaAsignacion;
+
+    @Column(name = "fecha_visita")
+    private LocalDate fechaVisita;
 
     @PrePersist
     protected void asignarFecha() {

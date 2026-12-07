@@ -2,6 +2,7 @@ package cl.induztek.instalaciones.controller;
 
 import cl.induztek.instalaciones.model.AsignacionCrearDTO;
 import cl.induztek.instalaciones.model.AsignacionDTO;
+import cl.induztek.instalaciones.model.AsignacionFechaVisitaDTO;
 import cl.induztek.instalaciones.security.JwtFiltro;
 import cl.induztek.instalaciones.security.UsuarioToken;
 import cl.induztek.instalaciones.service.AsignacionService;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -64,6 +66,25 @@ public class AsignacionController {
     public ResponseEntity<List<AsignacionDTO>> listar(
             @Parameter(hidden = true) @RequestAttribute(JwtFiltro.ATRIBUTO_USUARIO) UsuarioToken usuario) {
         return ResponseEntity.ok(service.listar(usuario));
+    }
+
+    @Operation(
+            summary = "Cambiar fecha de visita",
+            description = "Permite al supervisor fijar la fecha de visita de una asignación o quitarla enviando un valor nulo."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Fecha de visita actualizada"),
+            @ApiResponse(responseCode = "400", description = "Datos inválidos"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "Sin permisos"),
+            @ApiResponse(responseCode = "404", description = "Asignación no encontrada")
+    })
+    @PutMapping("/asignaciones/{id}/fecha-visita")
+    public ResponseEntity<AsignacionDTO> cambiarFechaVisita(
+            @PathVariable Long id,
+            @RequestBody AsignacionFechaVisitaDTO dto,
+            @Parameter(hidden = true) @RequestAttribute(JwtFiltro.ATRIBUTO_USUARIO) UsuarioToken usuario) {
+        return ResponseEntity.ok(service.cambiarFechaVisita(id, dto.getFechaVisita(), usuario));
     }
 
     @Operation(

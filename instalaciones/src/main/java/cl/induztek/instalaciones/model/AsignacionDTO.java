@@ -16,4 +16,6 @@ public class AsignacionDTO {
     private String nombreTecnico;
 
     private String fechaAsignacion;
+
+    private String fechaVisita;
 }

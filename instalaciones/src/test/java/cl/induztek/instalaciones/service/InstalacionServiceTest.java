@@ -1,9 +1,11 @@
 package cl.induztek.instalaciones.service;
 
+import cl.induztek.instalaciones.model.TipoEquipoCrearDTO;
 import cl.induztek.instalaciones.exception.AccesoDenegadoException;
 import cl.induztek.instalaciones.exception.ConflictoException;
 import cl.induztek.instalaciones.exception.RecursoNoEncontradoException;
 import cl.induztek.instalaciones.exception.SolicitudInvalidaException;
+import cl.induztek.instalaciones.model.Asignacion;
 import cl.induztek.instalaciones.model.Equipo;
 import cl.induztek.instalaciones.model.EquipoCrearDTO;
 import cl.induztek.instalaciones.model.EquipoDTO;
@@ -27,15 +29,17 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +60,7 @@ class InstalacionServiceTest {
 
     private final UsuarioToken tecnico = new UsuarioToken(2L, "TECNICO");
     private final UsuarioToken cliente = new UsuarioToken(3L, "CLIENTE");
+    private final UsuarioToken supervisor = new UsuarioToken(1L, "SUPERVISOR");
 
     private Instalacion instalacionDeCliente() {
         Instalacion i = new Instalacion();
@@ -106,6 +111,25 @@ class InstalacionServiceTest {
         return t;
     }
 
+    private InstalacionCrearDTO datosInstalacion() {
+        InstalacionCrearDTO dto = new InstalacionCrearDTO();
+        dto.setIdCliente(3L);
+        dto.setCodigo("COD-1");
+        dto.setNombre("Sala Andes");
+        dto.setUbicacion("Santiago");
+        return dto;
+    }
+
+    private EquipoCrearDTO datosEquipo() {
+        EquipoCrearDTO dto = new EquipoCrearDTO();
+        dto.setTag("TAG1");
+        dto.setIdTipoEquipo(1L);
+        dto.setMarca("Marca");
+        dto.setModelo("Modelo");
+        dto.setNumeroSerie("SN123");
+        return dto;
+    }
+
     @Test
     @DisplayName("Cliente lista las instalaciones de su propia empresa")
     void instalacionesDeClienteOk() {
@@ -113,6 +137,16 @@ class InstalacionServiceTest {
         List<InstalacionDTO> lista = service.instalacionesDeCliente(3L, cliente);
         assertThat(lista).hasSize(1);
         assertThat(lista.get(0).getCodigo()).isEqualTo("COD-1");
+    }
+
+    @Test
+    @DisplayName("Supervisor lista las instalaciones de cualquier empresa")
+    void instalacionesDeClienteComoSupervisor() {
+        when(instalacionRepository.findByIdClienteOrderByNombreAsc(3L)).thenReturn(List.of(instalacionDeCliente()));
+        assertThat(service.instalacionesDeCliente(3L, supervisor))
+                .extracting(InstalacionDTO::getIdInstalacion)
+                .containsExactly(100L);
+        verifyNoInteractions(asignacionRepository, visitaRepository);
     }
 
     @Test
@@ -183,6 +217,16 @@ class InstalacionServiceTest {
         when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
         InstalacionDTO dto = service.obtenerInstalacion(100L, cliente);
         assertThat(dto.getIdInstalacion()).isEqualTo(100L);
+    }
+
+    @Test
+    @DisplayName("Supervisor obtiene una instalación de cualquier empresa")
+    void obtenerInstalacionVisibleParaSupervisor() {
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        InstalacionDTO dto = service.obtenerInstalacion(100L, supervisor);
+        assertThat(dto.getIdInstalacion()).isEqualTo(100L);
+        assertThat(dto.getIdUsuarioCliente()).isEqualTo(3L);
+        verifyNoInteractions(asignacionRepository, visitaRepository);
     }
 
     @Test
@@ -267,14 +311,12 @@ class InstalacionServiceTest {
     @Test
     @DisplayName("Técnico asignado registra una nueva instalación en terreno")
     void crearInstalacionOk() {
-        InstalacionCrearDTO dto = new InstalacionCrearDTO();
-        dto.setIdCliente(3L);
+        InstalacionCrearDTO dto = datosInstalacion();
         dto.setCodigo(" cod-1 ");
         dto.setNombre("  Sala Andes  ");
         dto.setUbicacion("  Santiago  ");
-        dto.setObservacionesAcceso(null);
         when(asignacionRepository.existsByIdClienteAndIdTecnico(3L, 2L)).thenReturn(true);
-        when(instalacionRepository.existsByCodigo("COD-1")).thenReturn(false);
+        when(instalacionRepository.existsByIdClienteAndCodigo(3L, "COD-1")).thenReturn(false);
         when(instalacionRepository.save(any(Instalacion.class))).thenAnswer(inv -> {
             Instalacion i = inv.getArgument(0);
             i.setId(100L);
@@ -285,60 +327,122 @@ class InstalacionServiceTest {
         assertThat(dtoResultado.getCodigo()).isEqualTo("COD-1");
         assertThat(dtoResultado.getNombre()).isEqualTo("Sala Andes");
         assertThat(dtoResultado.getObservacionesAcceso()).isEmpty();
-        verify(visitaRepository).save(any(Visita.class));
+        ArgumentCaptor<Visita> captor = ArgumentCaptor.forClass(Visita.class);
+        verify(visitaRepository).save(captor.capture());
+        assertThat(captor.getValue().getIdInstalacion()).isEqualTo(100L);
+        assertThat(captor.getValue().getIdTecnico()).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("Supervisor registra una instalación sin asignación propia y asegura una visita por técnico asignado")
+    void crearInstalacionComoSupervisorConTecnicosAsignados() {
+        Asignacion primera = new Asignacion();
+        primera.setIdCliente(3L);
+        primera.setIdTecnico(2L);
+        Asignacion segunda = new Asignacion();
+        segunda.setIdCliente(3L);
+        segunda.setIdTecnico(4L);
+        when(asignacionRepository.findByIdClienteOrderByNombreTecnicoAsc(3L)).thenReturn(List.of(primera, segunda));
+        when(instalacionRepository.save(any(Instalacion.class))).thenAnswer(inv -> {
+            Instalacion i = inv.getArgument(0);
+            i.setId(100L);
+            return i;
+        });
+        InstalacionDTO dto = service.crearInstalacion(datosInstalacion(), supervisor);
+        assertThat(dto.getIdInstalacion()).isEqualTo(100L);
+        assertThat(dto.getIdUsuarioCliente()).isEqualTo(3L);
+        verify(asignacionRepository, never()).existsByIdClienteAndIdTecnico(any(), any());
+        ArgumentCaptor<Visita> captor = ArgumentCaptor.forClass(Visita.class);
+        verify(visitaRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues())
+                .allSatisfy(visita -> assertThat(visita.getIdInstalacion()).isEqualTo(100L))
+                .extracting(Visita::getIdTecnico)
+                .containsExactlyInAnyOrder(2L, 4L);
+    }
+
+    @Test
+    @DisplayName("Supervisor registra una instalación para una empresa sin técnicos asignados")
+    void crearInstalacionComoSupervisorSinTecnicosAsignados() {
+        when(asignacionRepository.findByIdClienteOrderByNombreTecnicoAsc(3L)).thenReturn(List.of());
+        when(instalacionRepository.save(any(Instalacion.class))).thenAnswer(inv -> {
+            Instalacion i = inv.getArgument(0);
+            i.setId(100L);
+            return i;
+        });
+        assertThat(service.crearInstalacion(datosInstalacion(), supervisor).getIdInstalacion()).isEqualTo(100L);
+        verify(asignacionRepository, never()).existsByIdClienteAndIdTecnico(any(), any());
+        verifyNoInteractions(visitaRepository);
     }
 
     @Test
     @DisplayName("Técnico no asignado no puede registrar instalación")
     void crearInstalacionSinAsignacion() {
-        InstalacionCrearDTO dto = new InstalacionCrearDTO();
-        dto.setIdCliente(3L);
-        dto.setCodigo("COD-1");
-        dto.setNombre("Sala Andes");
-        dto.setUbicacion("Santiago");
         when(asignacionRepository.existsByIdClienteAndIdTecnico(3L, 2L)).thenReturn(false);
-        assertThatThrownBy(() -> service.crearInstalacion(dto, tecnico))
-                .isInstanceOf(AccesoDenegadoException.class);
+        assertThatThrownBy(() -> service.crearInstalacion(datosInstalacion(), tecnico))
+                .isInstanceOf(AccesoDenegadoException.class)
+                .hasMessage("El supervisor no te ha asignado a esta empresa");
     }
 
     @Test
-    @DisplayName("Usuario no técnico no puede registrar instalación")
-    void crearInstalacionSinSerTecnico() {
-        InstalacionCrearDTO dto = new InstalacionCrearDTO();
-        dto.setIdCliente(3L);
-        dto.setCodigo("COD-1");
-        dto.setNombre("Sala Andes");
-        dto.setUbicacion("Santiago");
-        assertThatThrownBy(() -> service.crearInstalacion(dto, cliente))
-                .isInstanceOf(AccesoDenegadoException.class);
+    @DisplayName("Cliente no puede registrar instalaciones")
+    void crearInstalacionComoCliente() {
+        assertThatThrownBy(() -> service.crearInstalacion(datosInstalacion(), cliente))
+                .isInstanceOf(AccesoDenegadoException.class)
+                .hasMessage("Solo el supervisor o el técnico asignado pueden registrar instalaciones");
+        verifyNoInteractions(instalacionRepository, asignacionRepository, visitaRepository);
     }
 
     @Test
-    @DisplayName("Código de instalación repetido produce conflicto")
+    @DisplayName("Código de instalación con caracteres no permitidos responde solicitud inválida")
+    void crearInstalacionConCodigoInvalido() {
+        InstalacionCrearDTO dto = datosInstalacion();
+        dto.setCodigo(" cod_1 ");
+        assertThatThrownBy(() -> service.crearInstalacion(dto, supervisor))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("El código solo admite letras, números y guiones (2 a 30)");
+        verifyNoInteractions(instalacionRepository);
+    }
+
+    @Test
+    @DisplayName("Código de instalación repetido en la misma empresa produce conflicto")
     void crearInstalacionConCodigoRepetido() {
-        InstalacionCrearDTO dto = new InstalacionCrearDTO();
-        dto.setIdCliente(3L);
-        dto.setCodigo("COD-1");
-        dto.setNombre("Sala Andes");
-        dto.setUbicacion("Santiago");
         when(asignacionRepository.existsByIdClienteAndIdTecnico(3L, 2L)).thenReturn(true);
-        when(instalacionRepository.existsByCodigo("COD-1")).thenReturn(true);
-        assertThatThrownBy(() -> service.crearInstalacion(dto, tecnico))
-                .isInstanceOf(ConflictoException.class);
+        when(instalacionRepository.existsByIdClienteAndCodigo(3L, "COD-1")).thenReturn(true);
+        assertThatThrownBy(() -> service.crearInstalacion(datosInstalacion(), tecnico))
+                .isInstanceOf(ConflictoException.class)
+                .hasMessageContaining("en esta empresa");
         verify(instalacionRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("Observaciones de acceso no nulas se aplican con trim")
+    @DisplayName("Dos empresas distintas pueden usar el mismo código de subestación")
+    void crearInstalacionMismoCodigoOtraEmpresaSePermite() {
+        InstalacionCrearDTO dto = datosInstalacion();
+        dto.setIdCliente(20L);
+        dto.setCodigo("SE-01");
+        when(instalacionRepository.existsByIdClienteAndCodigo(20L, "SE-01")).thenReturn(false);
+        when(asignacionRepository.findByIdClienteOrderByNombreTecnicoAsc(20L)).thenReturn(List.of());
+        when(instalacionRepository.save(any(Instalacion.class))).thenAnswer(inv -> {
+            Instalacion i = inv.getArgument(0);
+            i.setId(200L);
+            return i;
+        });
+        InstalacionDTO resultado = service.crearInstalacion(dto, supervisor);
+        assertThat(resultado.getCodigo()).isEqualTo("SE-01");
+        assertThat(resultado.getIdUsuarioCliente()).isEqualTo(20L);
+        verify(instalacionRepository).save(any(Instalacion.class));
+    }
+
+    @Test
+    @DisplayName("Observaciones de acceso no nulas se guardan sin espacios extremos")
     void crearInstalacionConObservaciones() {
-        InstalacionCrearDTO dto = new InstalacionCrearDTO();
-        dto.setIdCliente(3L);
+        InstalacionCrearDTO dto = datosInstalacion();
         dto.setCodigo("cod-2");
         dto.setNombre("Sala 2");
         dto.setUbicacion("Viña");
         dto.setObservacionesAcceso("  timbre  ");
         when(asignacionRepository.existsByIdClienteAndIdTecnico(3L, 2L)).thenReturn(true);
-        when(instalacionRepository.existsByCodigo("COD-2")).thenReturn(false);
+        when(instalacionRepository.existsByIdClienteAndCodigo(3L, "COD-2")).thenReturn(false);
         when(instalacionRepository.save(any(Instalacion.class))).thenAnswer(inv -> {
             Instalacion i = inv.getArgument(0);
             i.setId(200L);
@@ -354,9 +458,8 @@ class InstalacionServiceTest {
     @Test
     @DisplayName("Técnico registra un equipo válido en su instalación")
     void crearEquipoOk() {
-        EquipoCrearDTO dto = new EquipoCrearDTO();
+        EquipoCrearDTO dto = datosEquipo();
         dto.setTag(" TAG1 ");
-        dto.setIdTipoEquipo(1L);
         dto.setMarca("  Marca  ");
         dto.setModelo("  Modelo  ");
         dto.setNumeroSerie("  SN123  ");
@@ -365,7 +468,6 @@ class InstalacionServiceTest {
         dto.setTensionPrimariaKv(1.0);
         dto.setTensionSecundariaKv(0.4);
         dto.setCorrienteNominalA(20.0);
-        dto.setObservaciones(null);
         when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
         when(visitaRepository.existsByIdInstalacionAndIdTecnico(100L, 2L)).thenReturn(true);
         when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
@@ -378,46 +480,62 @@ class InstalacionServiceTest {
         when(tipoEquipoRepository.findAll()).thenReturn(List.of(tipoEquipo()));
         EquipoDTO resultado = service.crearEquipo(100L, dto, tecnico);
         assertThat(resultado.getTag()).isEqualTo("TAG1");
+        assertThat(resultado.getNumeroSerie()).isEqualTo("SN123");
         assertThat(resultado.getTipoEquipo()).isEqualTo("Transformador");
         assertThat(resultado.getObservaciones()).isEmpty();
     }
 
     @Test
-    @DisplayName("Usuario no técnico no puede registrar equipos")
-    void crearEquipoSinSerTecnico() {
-        assertThatThrownBy(() -> service.crearEquipo(100L, new EquipoCrearDTO(), cliente))
-                .isInstanceOf(AccesoDenegadoException.class);
+    @DisplayName("Supervisor registra un equipo en una instalación de cualquier empresa")
+    void crearEquipoComoSupervisor() {
+        EquipoCrearDTO dto = datosEquipo();
+        dto.setTag(" Transformador T-01 ");
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        when(tipoEquipoRepository.findAll()).thenReturn(List.of(tipoEquipo()));
+        when(equipoRepository.save(any(Equipo.class))).thenAnswer(inv -> {
+            Equipo e = inv.getArgument(0);
+            e.setId(50L);
+            return e;
+        });
+        EquipoDTO resultado = service.crearEquipo(100L, dto, supervisor);
+        assertThat(resultado.getIdEquipo()).isEqualTo(50L);
+        assertThat(resultado.getIdInstalacion()).isEqualTo(100L);
+        assertThat(resultado.getTag()).isEqualTo("Transformador T-01");
+        verifyNoInteractions(asignacionRepository, visitaRepository);
+    }
+
+    @Test
+    @DisplayName("Cliente no puede registrar equipos")
+    void crearEquipoComoCliente() {
+        assertThatThrownBy(() -> service.crearEquipo(100L, datosEquipo(), cliente))
+                .isInstanceOf(AccesoDenegadoException.class)
+                .hasMessage("Solo el supervisor o el técnico asignado pueden registrar equipos");
     }
 
     @Test
     @DisplayName("Instalación inexistente al crear equipo responde no encontrada")
     void crearEquipoConInstalacionInexistente() {
-        EquipoCrearDTO dto = new EquipoCrearDTO();
-        dto.setIdTipoEquipo(1L);
-        dto.setTag("TAG1");
         when(instalacionRepository.findById(999L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.crearEquipo(999L, dto, tecnico))
-                .isInstanceOf(RecursoNoEncontradoException.class);
+        assertThatThrownBy(() -> service.crearEquipo(999L, datosEquipo(), supervisor))
+                .isInstanceOf(RecursoNoEncontradoException.class)
+                .hasMessage("Instalación no encontrada");
     }
 
     @Test
     @DisplayName("Técnico sin acceso a la instalación no puede registrar equipos")
     void crearEquipoSinAccesoAInstalacion() {
-        EquipoCrearDTO dto = new EquipoCrearDTO();
-        dto.setIdTipoEquipo(1L);
-        dto.setTag("TAG1");
         when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
         when(visitaRepository.existsByIdInstalacionAndIdTecnico(100L, 2L)).thenReturn(false);
-        assertThatThrownBy(() -> service.crearEquipo(100L, dto, tecnico))
+        assertThatThrownBy(() -> service.crearEquipo(100L, datosEquipo(), tecnico))
                 .isInstanceOf(AccesoDenegadoException.class);
     }
 
     @Test
     @DisplayName("Tipo de equipo inexistente responde solicitud inválida")
     void crearEquipoConTipoInexistente() {
-        EquipoCrearDTO dto = new EquipoCrearDTO();
+        EquipoCrearDTO dto = datosEquipo();
         dto.setIdTipoEquipo(99L);
-        dto.setTag("TAG1");
         when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
         when(visitaRepository.existsByIdInstalacionAndIdTecnico(100L, 2L)).thenReturn(true);
         when(tipoEquipoRepository.existsById(99L)).thenReturn(false);
@@ -429,15 +547,86 @@ class InstalacionServiceTest {
     @Test
     @DisplayName("TAG duplicado en la instalación responde conflicto")
     void crearEquipoConTagDuplicado() {
-        EquipoCrearDTO dto = new EquipoCrearDTO();
-        dto.setIdTipoEquipo(1L);
-        dto.setTag("TAG1");
         when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
         when(visitaRepository.existsByIdInstalacionAndIdTecnico(100L, 2L)).thenReturn(true);
         when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
         when(equipoRepository.existsByIdInstalacionAndTag(100L, "TAG1")).thenReturn(true);
-        assertThatThrownBy(() -> service.crearEquipo(100L, dto, tecnico))
+        assertThatThrownBy(() -> service.crearEquipo(100L, datosEquipo(), tecnico))
                 .isInstanceOf(ConflictoException.class);
+    }
+
+    @Test
+    @DisplayName("TAG con caracteres no permitidos responde solicitud inválida")
+    void crearEquipoConTagInvalido() {
+        EquipoCrearDTO dto = datosEquipo();
+        dto.setTag(" TAG_1 ");
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        assertThatThrownBy(() -> service.crearEquipo(100L, dto, supervisor))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("El TAG solo admite letras, números, espacios y guiones");
+        verifyNoInteractions(equipoRepository);
+    }
+
+    @Test
+    @DisplayName("Año de fabricación futuro responde solicitud inválida")
+    void crearEquipoConAnioFuturo() {
+        EquipoCrearDTO dto = datosEquipo();
+        dto.setAnioFabricacion(LocalDate.now().getYear() + 1);
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        assertThatThrownBy(() -> service.crearEquipo(100L, dto, supervisor))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("El año de fabricación no puede ser futuro");
+        verify(equipoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Tensión secundaria mayor que la primaria responde solicitud inválida")
+    void crearEquipoConTensionSecundariaMayor() {
+        EquipoCrearDTO dto = datosEquipo();
+        dto.setTensionPrimariaKv(0.4);
+        dto.setTensionSecundariaKv(1.0);
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        assertThatThrownBy(() -> service.crearEquipo(100L, dto, supervisor))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("La tensión secundaria no puede ser mayor que la primaria");
+        verify(equipoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Número de serie ya registrado en la misma empresa responde conflicto")
+    void crearEquipoConSerieDuplicada() {
+        EquipoCrearDTO dto = datosEquipo();
+        dto.setNumeroSerie("  sN123  ");
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacionDeCliente()));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        when(equipoRepository.existsByClienteAndNumeroSerieNormalizado(3L, "sN123")).thenReturn(true);
+        assertThatThrownBy(() -> service.crearEquipo(100L, dto, supervisor))
+                .isInstanceOf(ConflictoException.class)
+                .hasMessage("Ya existe un equipo con el número de serie sN123 en esta empresa");
+        verify(equipoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Dos empresas distintas pueden tener equipos con la misma serie")
+    void crearEquipoMismaSerieOtraEmpresaSePermite() {
+        EquipoCrearDTO dto = datosEquipo();
+        Instalacion instalacion = instalacionDeCliente();
+        instalacion.setIdCliente(20L);
+        when(instalacionRepository.findById(100L)).thenReturn(Optional.of(instalacion));
+        when(tipoEquipoRepository.existsById(1L)).thenReturn(true);
+        when(equipoRepository.existsByClienteAndNumeroSerieNormalizado(20L, "SN123")).thenReturn(false);
+        when(equipoRepository.save(any(Equipo.class))).thenAnswer(inv -> {
+            Equipo e = inv.getArgument(0);
+            e.setId(50L);
+            return e;
+        });
+        when(tipoEquipoRepository.findAll()).thenReturn(List.of(tipoEquipo()));
+        EquipoDTO resultado = service.crearEquipo(100L, dto, supervisor);
+        assertThat(resultado.getNumeroSerie()).isEqualTo("SN123");
+        verify(equipoRepository).save(any(Equipo.class));
     }
 
     @Test
@@ -492,6 +681,53 @@ class InstalacionServiceTest {
     void equiposDeOtroTecnico() {
         UsuarioToken otro = new UsuarioToken(77L, "TECNICO");
         assertThatThrownBy(() -> service.equiposDeTecnico(2L, otro))
+                .isInstanceOf(AccesoDenegadoException.class);
+    }
+
+    private TipoEquipoCrearDTO tipoNuevo(String nombre) {
+        TipoEquipoCrearDTO dto = new TipoEquipoCrearDTO();
+        dto.setNombre(nombre);
+        return dto;
+    }
+
+    @Test
+    @DisplayName("El técnico crea un tipo de equipo nuevo con clasificación OTRO y espacios normalizados")
+    void crearTipoEquipoNuevo() {
+        when(tipoEquipoRepository.findFirstByNombreIgnoreCase("Reconectador trifásico")).thenReturn(Optional.empty());
+        when(tipoEquipoRepository.save(any(TipoEquipo.class))).thenAnswer(inv -> {
+            TipoEquipo t = inv.getArgument(0);
+            t.setId(9L);
+            return t;
+        });
+        TipoEquipo resultado = service.crearTipoEquipo(tipoNuevo("  Reconectador   trifásico "), tecnico);
+        assertThat(resultado.getId()).isEqualTo(9L);
+        assertThat(resultado.getNombre()).isEqualTo("Reconectador trifásico");
+        assertThat(resultado.getClasificacion()).isEqualTo("OTRO");
+    }
+
+    @Test
+    @DisplayName("Si el tipo ya existe con otro uso de mayúsculas se devuelve el mismo sin crear otro")
+    void crearTipoEquipoExistenteDevuelveElMismo() {
+        when(tipoEquipoRepository.findFirstByNombreIgnoreCase("transformador")).thenReturn(Optional.of(tipoEquipo()));
+        TipoEquipo resultado = service.crearTipoEquipo(tipoNuevo("transformador"), supervisor);
+        assertThat(resultado.getNombre()).isEqualTo("Transformador");
+        verify(tipoEquipoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Un nombre de tipo inválido responde solicitud inválida")
+    void crearTipoEquipoNombreInvalido() {
+        assertThatThrownBy(() -> service.crearTipoEquipo(tipoNuevo("x"), tecnico))
+                .isInstanceOf(SolicitudInvalidaException.class);
+        assertThatThrownBy(() -> service.crearTipoEquipo(tipoNuevo(null), tecnico))
+                .isInstanceOf(SolicitudInvalidaException.class);
+        verify(tipoEquipoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("El cliente no puede crear tipos de equipo")
+    void crearTipoEquipoClienteNoPuede() {
+        assertThatThrownBy(() -> service.crearTipoEquipo(tipoNuevo("Reconectador"), cliente))
                 .isInstanceOf(AccesoDenegadoException.class);
     }
 }

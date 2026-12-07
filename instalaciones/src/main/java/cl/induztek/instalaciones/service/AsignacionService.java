@@ -1,5 +1,7 @@
 package cl.induztek.instalaciones.service;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -9,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import cl.induztek.instalaciones.exception.AccesoDenegadoException;
 import cl.induztek.instalaciones.exception.ConflictoException;
 import cl.induztek.instalaciones.exception.RecursoNoEncontradoException;
+import cl.induztek.instalaciones.exception.SolicitudInvalidaException;
 import cl.induztek.instalaciones.model.Asignacion;
 import cl.induztek.instalaciones.model.AsignacionCrearDTO;
 import cl.induztek.instalaciones.model.AsignacionDTO;
@@ -57,6 +60,19 @@ public class AsignacionService {
     }
 
     @Transactional
+    public AsignacionDTO cambiarFechaVisita(Long id, LocalDate fecha, UsuarioToken usuario) {
+        exigirSupervisor(usuario);
+        Asignacion asignacion = asignacionRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Asignación no encontrada"));
+        if (fecha != null && fecha.isBefore(LocalDate.now(ZoneId.of("America/Santiago")))) {
+            throw new SolicitudInvalidaException("La fecha de visita no puede ser anterior a hoy");
+        }
+        asignacion.setFechaVisita(fecha);
+        Asignacion guardada = asignacionRepository.save(asignacion);
+        return convertir(guardada);
+    }
+
+    @Transactional
     public void eliminar(Long id, UsuarioToken usuario) {
         exigirSupervisor(usuario);
         Asignacion asignacion = asignacionRepository.findById(id)
@@ -94,6 +110,7 @@ public class AsignacionService {
         dto.setIdTecnico(a.getIdTecnico());
         dto.setNombreTecnico(a.getNombreTecnico());
         dto.setFechaAsignacion(a.getFechaAsignacion().format(FORMATO));
+        dto.setFechaVisita(a.getFechaVisita() == null ? null : a.getFechaVisita().toString());
         return dto;
     }
 }

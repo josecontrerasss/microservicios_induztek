@@ -1,5 +1,6 @@
 package cl.induztek.instalaciones.controller;
 
+import cl.induztek.instalaciones.model.TipoEquipoCrearDTO;
 import cl.induztek.instalaciones.model.EquipoDTO;
 import cl.induztek.instalaciones.model.InstalacionDTO;
 import cl.induztek.instalaciones.model.TipoEquipo;
@@ -35,12 +36,12 @@ public class InstalacionController {
         this.service = service;
     }
 
-    @Operation(summary = "Registrar instalación", description = "El técnico registra en terreno una instalación de una empresa a la que el supervisor lo asignó. Queda con una visita (OT) a su nombre.")
+    @Operation(summary = "Registrar instalación", description = "El supervisor puede registrar una instalación para cualquier empresa y se asegura una visita para cada técnico asignado. El técnico solo puede registrar instalaciones para empresas asignadas y se asegura una visita a su nombre.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Instalación creada"),
             @ApiResponse(responseCode = "400", description = "Datos inválidos"),
             @ApiResponse(responseCode = "401", description = "No autenticado"),
-            @ApiResponse(responseCode = "403", description = "No asignado a la empresa"),
+            @ApiResponse(responseCode = "403", description = "No autorizado para registrar la instalación"),
             @ApiResponse(responseCode = "409", description = "Código repetido")
     })
     @PostMapping("/instalaciones")
@@ -50,13 +51,14 @@ public class InstalacionController {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.crearInstalacion(dto, usuario));
     }
 
-    @Operation(summary = "Registrar equipo", description = "El técnico registra un equipo en una instalación a la que tiene acceso.")
+    @Operation(summary = "Registrar equipo", description = "El supervisor puede registrar equipos en cualquier instalación existente y el técnico solo en las instalaciones a las que tiene acceso.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Equipo creado"),
             @ApiResponse(responseCode = "400", description = "Datos inválidos"),
             @ApiResponse(responseCode = "401", description = "No autenticado"),
-            @ApiResponse(responseCode = "403", description = "Sin acceso a la instalación"),
-            @ApiResponse(responseCode = "409", description = "TAG repetido")
+            @ApiResponse(responseCode = "403", description = "No autorizado para registrar el equipo"),
+            @ApiResponse(responseCode = "404", description = "Instalación no encontrada"),
+            @ApiResponse(responseCode = "409", description = "TAG repetido en la instalación o número de serie repetido")
     })
     @PostMapping("/instalaciones/{id}/equipos")
     public ResponseEntity<EquipoDTO> crearEquipo(
@@ -66,7 +68,7 @@ public class InstalacionController {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.crearEquipo(id, dto, usuario));
     }
 
-    @Operation(summary = "Listar instalaciones de un cliente", description = "Obtiene las instalaciones asociadas a un cliente.")
+    @Operation(summary = "Listar instalaciones de un cliente", description = "El cliente puede consultar sus propias instalaciones y el supervisor puede consultar las de cualquier empresa.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Listado obtenido"),
             @ApiResponse(responseCode = "401", description = "No autenticado"),
@@ -195,5 +197,19 @@ public class InstalacionController {
     @GetMapping("/tipos-equipo")
     public ResponseEntity<List<TipoEquipo>> tiposEquipo() {
         return ResponseEntity.ok(service.tiposEquipo());
+    }
+
+    @Operation(summary = "Crear tipo de equipo", description = "Crea un tipo de equipo por nombre o devuelve el existente si ya hay uno con ese nombre.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Tipo creado o existente"),
+            @ApiResponse(responseCode = "400", description = "Nombre inválido"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "Sin permisos")
+    })
+    @PostMapping("/tipos-equipo")
+    public ResponseEntity<TipoEquipo> crearTipoEquipo(
+            @RequestBody TipoEquipoCrearDTO dto,
+            @Parameter(hidden = true) @RequestAttribute(JwtFiltro.ATRIBUTO_USUARIO) UsuarioToken usuario) {
+        return ResponseEntity.ok(service.crearTipoEquipo(dto, usuario));
     }
 }

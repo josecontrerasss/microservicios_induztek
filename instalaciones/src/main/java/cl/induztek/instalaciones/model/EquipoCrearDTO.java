@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -34,7 +35,7 @@ public class EquipoCrearDTO {
     @Max(value = 2100, message = "Año inválido")
     private Integer anioFabricacion;
 
-    @PositiveOrZero(message = "No puede ser negativo")
+    @Positive(message = "La potencia debe ser mayor que 0")
     private Double potenciaKva;
 
     @PositiveOrZero(message = "No puede ser negativo")

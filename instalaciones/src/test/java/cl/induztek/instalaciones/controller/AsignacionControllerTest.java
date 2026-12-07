@@ -15,9 +15,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +31,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -47,6 +50,7 @@ class AsignacionControllerTest {
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new AsignacionController(service))
                 .setControllerAdvice(new ManejadorExcepciones())
+                .setMessageConverters(new JacksonJsonHttpMessageConverter())
                 .build();
     }
 
@@ -136,6 +140,25 @@ class AsignacionControllerTest {
         when(service.listar(tecnico)).thenThrow(new AccesoDenegadoException("Esta acción es solo para el supervisor"));
         mockMvc.perform(get("/asignaciones").requestAttr(JwtFiltro.ATRIBUTO_USUARIO, tecnico))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("Supervisor cambia la fecha de visita y recibe 200 con la fecha actualizada")
+    void cambiarFechaVisitaComoSupervisor() throws Exception {
+        LocalDate fecha = LocalDate.of(2030, 1, 15);
+        AsignacionDTO dto = new AsignacionDTO();
+        dto.setIdAsignacion(10L);
+        dto.setFechaVisita(fecha.toString());
+        when(service.cambiarFechaVisita(10L, fecha, supervisor)).thenReturn(dto);
+        String body = """
+                {"fechaVisita":"2030-01-15"}
+                """;
+        mockMvc.perform(put("/asignaciones/10/fecha-visita")
+                        .requestAttr(JwtFiltro.ATRIBUTO_USUARIO, supervisor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fechaVisita").value("2030-01-15"));
     }
 
     @Test

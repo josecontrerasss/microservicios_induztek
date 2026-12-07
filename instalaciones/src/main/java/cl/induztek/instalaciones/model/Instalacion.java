@@ -20,7 +20,7 @@ public class Instalacion {
     @Column(name = "id_cliente", nullable = false)
     private Long idCliente;
 
-    @Column(nullable = false, length = 30, unique = true)
+    @Column(nullable = false, length = 30)
     private String codigo;
 
     @Column(nullable = false, length = 150)

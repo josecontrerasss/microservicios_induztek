@@ -3,6 +3,7 @@ package cl.induztek.instalaciones.service;
 import cl.induztek.instalaciones.exception.AccesoDenegadoException;
 import cl.induztek.instalaciones.exception.ConflictoException;
 import cl.induztek.instalaciones.exception.RecursoNoEncontradoException;
+import cl.induztek.instalaciones.exception.SolicitudInvalidaException;
 import cl.induztek.instalaciones.model.Asignacion;
 import cl.induztek.instalaciones.model.AsignacionCrearDTO;
 import cl.induztek.instalaciones.model.AsignacionDTO;
@@ -18,7 +19,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -113,6 +117,60 @@ class AsignacionServiceTest {
     void listarAsignacionesSinPermiso() {
         assertThatThrownBy(() -> service.listar(cliente))
                 .isInstanceOf(AccesoDenegadoException.class);
+    }
+
+    @Test
+    @DisplayName("Supervisor guarda una fecha de visita futura")
+    void cambiarFechaVisitaOk() {
+        LocalDate fecha = LocalDate.now(ZoneId.of("America/Santiago")).plusDays(2);
+        when(asignacionRepository.findById(10L)).thenReturn(Optional.of(asignacionGuardada()));
+        when(asignacionRepository.save(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
+        AsignacionDTO resultado = service.cambiarFechaVisita(10L, fecha, supervisor);
+        assertThat(resultado.getFechaVisita()).isEqualTo(fecha.toString());
+        verify(asignacionRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("Una fecha de visita nula quita la fecha guardada")
+    void cambiarFechaVisitaNullLaQuita() {
+        Asignacion a = asignacionGuardada();
+        a.setFechaVisita(LocalDate.of(2030, 1, 15));
+        when(asignacionRepository.findById(10L)).thenReturn(Optional.of(a));
+        when(asignacionRepository.save(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
+        AsignacionDTO resultado = service.cambiarFechaVisita(10L, null, supervisor);
+        assertThat(resultado.getFechaVisita()).isNull();
+        assertThat(a.getFechaVisita()).isNull();
+        verify(asignacionRepository).save(a);
+    }
+
+    @Test
+    @DisplayName("Una fecha de visita anterior a hoy responde solicitud inválida")
+    void cambiarFechaVisitaPasadaEs400() {
+        LocalDate fecha = LocalDate.now(ZoneId.of("America/Santiago")).minusDays(1);
+        when(asignacionRepository.findById(10L)).thenReturn(Optional.of(asignacionGuardada()));
+        assertThatThrownBy(() -> service.cambiarFechaVisita(10L, fecha, supervisor))
+                .isInstanceOf(SolicitudInvalidaException.class)
+                .hasMessage("La fecha de visita no puede ser anterior a hoy");
+        verify(asignacionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Solo el supervisor puede cambiar la fecha de visita")
+    void cambiarFechaVisitaSoloSupervisor() {
+        assertThatThrownBy(() -> service.cambiarFechaVisita(10L, null, tecnico))
+                .isInstanceOf(AccesoDenegadoException.class)
+                .hasMessage("Esta acción es solo para el supervisor");
+        verifyNoInteractions(asignacionRepository);
+    }
+
+    @Test
+    @DisplayName("Cambiar la fecha de visita de una asignación inexistente responde 404")
+    void cambiarFechaVisitaNoExiste() {
+        when(asignacionRepository.findById(10L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.cambiarFechaVisita(10L, null, supervisor))
+                .isInstanceOf(RecursoNoEncontradoException.class)
+                .hasMessage("Asignación no encontrada");
+        verify(asignacionRepository, never()).save(any());
     }
 
     @Test
